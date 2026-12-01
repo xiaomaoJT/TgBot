@@ -936,7 +936,8 @@ function matchKeyword(ctx) {
       text: first,
       parse_mode: parseMode,
       reply_markup: defaultInlineKeyboard(ctx),
-      link_preview_options: { is_disabled: false },
+      // 关键词回复（如 /js_vip）含 app store 等直链，开启预览会把整条消息撑得很长，统一禁用
+      link_preview_options: { is_disabled: true },
       reply_parameters: ctx.messageId ? { message_id: Number(ctx.messageId) } : undefined,
     });
 
@@ -945,7 +946,7 @@ function matchKeyword(ctx) {
         chat_id: ctx.chatId,
         text: b,
         parse_mode: parseMode,
-        link_preview_options: { is_disabled: false },
+        link_preview_options: { is_disabled: true },
       });
     });
 
@@ -1179,12 +1180,6 @@ function handleChatMember(cmu) {
       newStatus === "restricted" ||
       newStatus === "administrator" ||
       newStatus === "creator";
-    if (!wasOut || !isIn) return;
-    if (user.is_bot || !user.id || !chat.id) return;
-
-    // 与 new_chat_members 服务消息互斥（先到先得）
-    if (!claimJoinEvent(chat.id, user.id)) return;
-
     var pseudo = {
       chatId: String(chat.id),
       chatTitle: chat.title || "",
@@ -1193,10 +1188,30 @@ function handleChatMember(cmu) {
       isPrivate: false,
       message: null,
     };
-    welcomeNewMembers(pseudo, [user], {
-      viaJoinRequest: !!cmu.via_join_request,
-      source: "chat_member",
-    });
+    if (user.is_bot || !user.id || !chat.id) return;
+
+    // 入群：从群外 → 群内
+    if (wasOut && isIn) {
+      // 与 new_chat_members 服务消息互斥（先到先得）
+      if (!claimJoinEvent(chat.id, user.id)) return;
+      welcomeNewMembers(pseudo, [user], {
+        viaJoinRequest: !!cmu.via_join_request,
+        source: "chat_member",
+      });
+      return;
+    }
+
+    // 退群：从群内 → 群外。审核入群的用户退群/被踢时 Telegram 只发这条，
+    // 不会发 left_chat_member 服务消息 —— 必须在这里兜住退群提示。
+    var wasIn =
+      oldStatus === "member" ||
+      oldStatus === "restricted" ||
+      oldStatus === "administrator" ||
+      oldStatus === "creator";
+    var isOut = newStatus === "left" || newStatus === "kicked";
+    if (wasIn && isOut) {
+      sendLeaveNotice(pseudo, user);
+    }
   } catch (e) {
     logError("handleChatMember", e);
   }

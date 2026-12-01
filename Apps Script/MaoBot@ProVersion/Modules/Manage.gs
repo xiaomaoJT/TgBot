@@ -242,7 +242,7 @@ function detectWords(text) {
 function securityFilter(ctx) {
   if (!ctx.isGroup) return false;
   if (!isChatFeatureOn(ctx.chatId, "filter")) return false;
-  if (isKingId(ctx.userId)) return false; // 🛡️ 主人绝对不拦：不删消息、不警告、不计数（无论是否命中关键字）
+  if (isProtectedUser(ctx.userId)) return false; // 🛡️ 主人/系统号(777000)绝对不拦：不删消息、不警告、不计数
   if (isChatAdmin(ctx)) return false; // 管理员不拦
 
   var text = ctx.text || "";
@@ -324,9 +324,9 @@ function securityFilter(ctx) {
 
 /** 删除某用户近 N 小时的消息（批量 API，一次最多 100 条） */
 function deleteRecentMessages(chatId, userId, hours) {
-  // 🛡️ 主人消息绝对不删：这是所有「按用户批量清理」的公共出口
+  // 🛡️ 主人/系统号(777000)消息绝对不删：这是所有「按用户批量清理」的公共出口
   //    （敏感词绝杀、/purge、封禁清理都走这里），在此统一拦截最稳。
-  if (isKingId(userId)) return 0;
+  if (isProtectedUser(userId)) return 0;
   var ids = recentMessageIds(userId, chatId, hours);
   if (!ids.length) return 0;
   // 分批，避免单次请求过大
@@ -415,7 +415,19 @@ function antiFloodCheck(ctx) {
  * 缓存不可用时宁可重复欢迎，也绝不漏发。
  */
 function claimJoinEvent(chatId, userId) {
-  var key = "join:" + chatId + ":" + userId;
+  return claimMemberEvent("join", chatId, userId);
+}
+
+/**
+ * 退群事件去重（left_chat_member / chat_member 双通道共用）。
+ * 与入群用不同的 key 前缀，避免"刚进群又退出"被误判成重复。
+ */
+function claimLeaveEvent(chatId, userId) {
+  return claimMemberEvent("leave", chatId, userId);
+}
+
+function claimMemberEvent(kind, chatId, userId) {
+  var key = kind + ":" + chatId + ":" + userId;
   try {
     // 去重属于正确性机制，不受「性能缓存开关」影响，始终走 CacheService
     var store = cacheStore();
@@ -507,10 +519,23 @@ function handleJoin(ctx) {
 }
 
 function handleLeave(ctx) {
-  if (!isChatFeatureOn(ctx.chatId, "left")) return false;
   var m = get(ctx.message, "left_chat_member", null);
   if (!m) return false;
-  var name = [m.first_name || "", m.last_name || ""].join("");
+  return sendLeaveNotice(ctx, m);
+}
+
+/**
+ * 统一的退群提示发送（new_chat_member 服务消息 / chat_member 状态变化双通道共用）。
+ * ⭐ 审核入群（join_by_request）的用户退群时，Telegram 只发 chat_member
+ *    （member→left/kicked），不发 left_chat_member 服务消息，必须靠这条通道兜住。
+ * @return {boolean} 是否真的发出了提示
+ */
+function sendLeaveNotice(ctx, member) {
+  if (!isChatFeatureOn(ctx.chatId, "left")) return false;
+  if (!member || !member.id) return false;
+  // 与 left_chat_member 服务消息通道去重，避免同一退群发两遍
+  if (!claimLeaveEvent(ctx.chatId, member.id)) return false;
+  var name = [member.first_name || "", member.last_name || ""].join("");
   var text = getChatSetting(ctx.chatId, "leftText", cfg("welcome.leftText", ""));
   sendCard(
     ctx,
@@ -577,6 +602,7 @@ function cmdBanAction(ctx, args) {
   }
   if (String(target.id) === String(botIdAlone)) return uiFail("不能对自己下手 🙂");
   if (isKingId(target.id)) return uiFail("不能对主人下手 🙂"); // 🛡️
+  if (isProtectedUser(target.id)) return uiFail("不能对系统账号操作 🙂"); // 🛡️ 777000
   if (isChatAdmin({ chatId: ctx.chatId, userId: target.id, isGroup: true, isKing: false })) {
     return uiFail("对方是管理员，无法封禁");
   }
@@ -625,6 +651,7 @@ function cmdMuteAction(ctx, args) {
   var target = resolveTarget(ctx, args);
   if (!target) return uiUsage("/mute", "/mute [时长]（回复目标用户）", ["/mute 10m", "/mute 1h"]);
   if (isKingId(target.id)) return uiFail("不能禁言主人 🙂"); // 🛡️
+  if (isProtectedUser(target.id)) return uiFail("不能对系统账号操作 🙂"); // 🛡️ 777000
 
   var durMatch = String(args || "").match(/(\d+\s*[smhdw])/i);
   var seconds = durMatch ? Math.max(30, parseDuration(durMatch[1].replace(/\s/g, "")) - unixNow()) : 3600;
@@ -645,6 +672,7 @@ function cmdKickAction(ctx, args) {
   if (!target) return uiUsage("/kick", "/kick（回复目标用户）");
   if (String(target.id) === String(botIdAlone)) return uiFail("不能踢我自己 🙂");
   if (isKingId(target.id)) return uiFail("不能踢主人 🙂"); // 🛡️
+  if (isProtectedUser(target.id)) return uiFail("不能对系统账号操作 🙂"); // 🛡️ 777000
 
   var r = tgKickMember(ctx.chatId, target.id);
   if (!r) return uiFail("移出失败", ["请确认我已拥有「封禁用户」管理员权限。"]);
@@ -708,6 +736,7 @@ function cmdWarnAction(ctx, args) {
   if (!target) return uiUsage("/warn", "/warn [原因]（回复目标用户）", ["/warn 广告刷屏"]);
   if (String(target.id) === String(botIdAlone)) return uiFail("不能警告我自己 🙂");
   if (isKingId(target.id)) return uiFail("不能警告主人 🙂"); // 🛡️
+  if (isProtectedUser(target.id)) return uiFail("不能对系统账号操作 🙂"); // 🛡️ 777000
 
   var reason = String(args || "").replace(/\d{5,}/, "").trim() || "未说明";
   addWarn(ctx.chatId, target.id, target.name, ctx.userId, reason);
@@ -827,8 +856,8 @@ function cmdPurgeAction(ctx, args) {
   // 没有指定目标时，至少把当前指令和它回复的那条删掉
   if (!target) {
     if (ctx.reply) {
-      // 🛡️ 回复的是主人消息时保留，绝不删除
-      if (!isKingId(get(ctx.reply, "from.id", ""))) tgDeleteMessage(ctx.chatId, ctx.reply.message_id);
+      // 🛡️ 回复的是主人/系统号(777000)消息时保留，绝不删除
+      if (!isProtectedUser(get(ctx.reply, "from.id", ""))) tgDeleteMessage(ctx.chatId, ctx.reply.message_id);
       tgDeleteMessage(ctx.chatId, ctx.messageId);
       return null;
     }
@@ -836,6 +865,7 @@ function cmdPurgeAction(ctx, args) {
   }
 
   if (isKingId(target.id)) return uiFail("不能清理主人的消息 🙂"); // 🛡️
+  if (isProtectedUser(target.id)) return uiFail("不能对系统账号操作 🙂"); // 🛡️ 777000
   var n = deleteRecentMessages(ctx.chatId, target.id, 24);
   tgDeleteMessage(ctx.chatId, ctx.messageId);
 
@@ -1293,8 +1323,8 @@ function handleKingCallback(ctx, parts) {
   if (action === "ban") {
     var chatId = parts[2];
     var userId = parts[3];
-    if (isKingId(userId)) { // 🛡️ 主人永不封禁、永不清理消息
-      tgAnswerCallback(ctx.callbackId, "不能对主人操作 🙂", true);
+    if (isProtectedUser(userId)) { // 🛡️ 主人/系统号(777000)永不封禁、永不清理消息
+      tgAnswerCallback(ctx.callbackId, "不能对该用户操作 🙂", true);
       return;
     }
     var r = tgBanMember(chatId, userId, 0);

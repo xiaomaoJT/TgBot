@@ -17,6 +17,26 @@ function isKingId(userId) {
   return !!KingId && String(userId) === String(KingId);
 }
 
+/**
+ * 受保护用户：主人 + Telegram 官方系统账号。
+ * 这些用户发的消息一律不删、也不对其执行封禁/禁言/踢/警告/清理。
+ *
+ * 777000 = Telegram 官方账号（频道消息自动转发到讨论群、登录验证码、
+ *          服务通知等都以它发出）。删它的消息会丢掉频道联动/系统通知，
+ *          且官方号本就无法被封禁，操作只会得到无意义的失败。
+ *
+ * 需要豁免的其它系统号往 PROTECTED_SYSTEM_IDS 里加即可。
+ */
+var PROTECTED_SYSTEM_IDS = ["777000"];
+function isProtectedUser(userId) {
+  if (isKingId(userId)) return true;
+  var id = String(userId);
+  for (var i = 0; i < PROTECTED_SYSTEM_IDS.length; i++) {
+    if (id === String(PROTECTED_SYSTEM_IDS[i])) return true;
+  }
+  return false;
+}
+
 /* ----------------------------------------------------------------------------
  * 一、文本与转义
  * --------------------------------------------------------------------------*/

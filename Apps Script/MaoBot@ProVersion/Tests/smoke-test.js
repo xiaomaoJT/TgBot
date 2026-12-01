@@ -145,6 +145,8 @@ let msgs = callsOf("sendMessage").filter((c) => String(c.body.chat_id) === "1112
 ok(msgs.length === 2, "多段关键字分条发送（2 条）", "实际 " + msgs.length);
 ok(msgs[0] && msgs[0].body.text.indexOf("<b>懒人配置</b>") !== -1, "第一段保留 HTML 格式");
 ok(msgs[1] && msgs[1].body.text.indexOf("第二段内容") !== -1, "第二段内容正确");
+ok(msgs.every((c) => c.body.link_preview_options && c.body.link_preview_options.is_disabled === true),
+  "★ 关键词回复禁开链接预览（含 app store 直链不再撑长消息）");
 
 resetCalls();
 post(mkUpdate("短链测试", { chatType: "private" }));
@@ -1524,6 +1526,42 @@ post(mkChatMember("left", "member", 881004, { viaJoinRequest: true }));
 ok(welcomeCount() === 1, "★ 开启入群验证时仍会发欢迎（不再互相排斥）");
 setChatSetting("-1001234567890", "verify", "off");
 
+/* ★ 审核入群的用户退群/被踢：Telegram 只发 chat_member(member→left)，不发服务消息 */
+setChatSetting("-1001234567890", "left", "on");
+function leaveCount() {
+  return callsOf("sendMessage").filter(
+    (c) => c.body && String(c.body.text || "").indexOf("离开了群聊") !== -1
+  ).length;
+}
+resetCalls();
+post(mkChatMember("member", "left", 882001, { name: "退群者" }));
+ok(leaveCount() === 1, "★ 审核入群用户退群（member→left）通过 chat_member 提示", "实际=" + leaveCount());
+ok(callsOf("sendMessage").some((c) => String(c.body.text || "").indexOf("退群者") !== -1),
+  "★ chat_member 退群提示含用户昵称");
+
+resetCalls();
+post(mkChatMember("member", "kicked", 882002, { name: "被踢者" }));
+ok(leaveCount() === 1, "★ 被踢（member→kicked）也走 chat_member 退群提示");
+
+/* 双通道去重：chat_member 退群后再来 left_chat_member 服务消息，不能提示两遍 */
+resetCalls();
+post(mkChatMember("member", "left", 882003, { name: "去重者" }));
+post({
+  update_id: nextUpdateId(),
+  message: {
+    message_id: 99003, date: 1,
+    from: { id: 777777, first_name: "系统" },
+    chat: { id: -1001234567890, type: "supergroup", title: "测试群" },
+    left_chat_member: { id: 882003, first_name: "去重者" },
+  },
+});
+ok(leaveCount() === 1, "★ 退群双通道去重：chat_member + left_chat_member 只提示一次", "实际=" + leaveCount());
+
+/* 群外→群外 不误发退群提示 */
+resetCalls();
+post(mkChatMember("left", "kicked", 882004));
+ok(leaveCount() === 0, "★ 非群内→群外状态变化不误发退群提示");
+
 /* Webhook 来源校验 */
 const wsec = webhookSecret();
 ok(typeof wsec === "string" && wsec.length >= 32 && /^[A-Za-z0-9_-]+$/.test(wsec),
@@ -2112,6 +2150,23 @@ ok(callsOf("deleteMessage").length === 0, "★ 主人触发关键字，消息不
 getSS().getSheetByName("db_telegram")._set(2, 2, "777777");
 ok(deleteRecentMessages("-1001234567890", "777777", 24) === 0,
   "★ deleteRecentMessages 对主人直接返回 0");
+
+/* ---- ⑧ Telegram 系统号 777000 消息绝对不被删除 ---- */
+ok(isProtectedUser("777000") === true, "★ 777000 被识别为受保护系统号");
+ok(isProtectedUser("777777") === true, "★ 主人仍算受保护用户");
+ok(isProtectedUser("123456789") === false, "★ 普通用户不受保护");
+// 777000 发敏感词：不删、不警告
+addSensitiveWord("系统号测试词", "sensitive");
+cacheDrop(["sensitiveWords", "sensitiveWordsMap"]);
+resetCalls();
+post(mkUpdate("这里有系统号测试词", { chatType: "supergroup", fromId: 777000 }));
+ok(callsOf("deleteMessage").length === 0, "★ 777000 发敏感词，消息不被删除");
+ok(callsOf("sendMessage").every((c) => String(c.body.chat_id) !== "-1001234567890"),
+  "★ 777000 发敏感词，群里不弹警告卡片");
+// 批量清理拒绝系统号
+getSS().getSheetByName("db_telegram")._set(3, 2, "777000");
+ok(deleteRecentMessages("-1001234567890", "777000", 24) === 0,
+  "★ deleteRecentMessages 对 777000 直接返回 0");
 
 /* ============================================================ */
 console.log("\n" + "=".repeat(46));

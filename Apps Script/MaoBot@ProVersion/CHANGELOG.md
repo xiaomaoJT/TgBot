@@ -5,6 +5,17 @@
 
 ---
 
+## 2026-12-01 · 关键词回复禁预览 / 系统号 777000 保护 / 审核入群退群提示
+
+> 规模：15 个模块（含 Secrets.gs）· 约 13762 行 · 559 项冒烟测试全绿 · 571 处顶层声明 0 重复。
+
+- **关键词回复不再撑长消息**：`matchKeyword` 两段发送原来显式 `link_preview_options.is_disabled=false` 强制展开链接预览，含 app store 直链的 `/js_vip` 等关键词回复因此被拉得很长。改为统一禁用预览，与其他所有发送路径一致。
+- **系统号 777000 消息绝对不删**：新增统一判定 `isProtectedUser()`（主人 + `PROTECTED_SYSTEM_IDS` 白名单，含 Telegram 官方号 777000）。`securityFilter`、`deleteRecentMessages`、`/ban` `/kick` `/mute` `/warn` `/purge` 及主人回调封禁全部改走该判定——不删消息、不封禁、不警告。777000 用于频道消息转发到讨论群 / 登录验证码 / 服务通知，删它会导致系统通知丢失。
+- **审核入群用户的退群提示**：原 `handleLeave` 只处理 `message.left_chat_member` 服务消息；通过「加入请求」审批进群的用户退群/被踢时，Telegram 只发 `chat_member`（member→left/kicked）。`handleChatMember` 补上离群方向，复用 `sendLeaveNotice()`；并新增 `claimLeaveEvent()` 与 `left_chat_member` 通道去重，避免提示两遍。
+- 测试新增 12 项，547→559 项全绿。
+
+> ⚠️ 运维提示：`welcome`/`left` 是会话级开关（默认 off，需在群里发 `/manage` 打开「入群欢迎」「退群提示」）；且 `chat_member` 更新仅当机器人在该群是**管理员**时下发——若群主在原生界面手动同意入群后仍无欢迎/退群提示，请确认机器人已是群管理员且两开关已开。
+
 ## 2026-11-24（续）· 群聊 @ 精确识别 / 漏斜杠提示 / help 排版 / 主人消息保护
 
 > 规模：15 个模块（含 Secrets.gs）· 约 13697 行 · 547 项冒烟测试全绿 · 566 处顶层声明 0 重复。
