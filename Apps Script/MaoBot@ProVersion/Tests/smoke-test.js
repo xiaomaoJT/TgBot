@@ -2330,6 +2330,17 @@ ok(mtprobeEnqueue("https://t.me/c/overflow", "777777", {}) === null,
   "★ 队列满 20 条后拒绝新任务");
 PropertiesService.getScriptProperties().deleteProperty(MTPROBE_QUEUE_PROP);
 
+/* 只读诊断端点 */
+const diagNoKey = doGet({ parameter: { op: "diag", key: "wrong" } });
+ok(diagNoKey.getContent().indexOf("forbidden") !== -1, "★ 诊断端点错误 key 被拒");
+const diagOkRaw = doGet({ parameter: { op: "diag", key: keyNow } }).getContent();
+const diagOk = JSON.parse(diagOkRaw);
+ok(diagOk.ok === true, "★ 诊断端点正确 key 返回 ok");
+ok(typeof diagOk.webhookSecretActive === "string" && !!diagOk.webhookUrl !== undefined,
+  "★ 诊断返回 webhook 状态字段");
+ok(Array.isArray(diagOk.errorLogTail) && Array.isArray(diagOk.storageTail),
+  "★ 诊断返回日志尾部");
+
 /* ============================================================ */
 console.log("\n" + "=".repeat(46));
 console.log("通过 " + PASS + " 项，失败 " + FAIL + " 项");

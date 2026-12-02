@@ -205,6 +205,57 @@ function doGet(e) {
   // 密钥与 webhook secret 分开，只服务本地 worker；无 key 一律不处理。
   // 返回 JSON 文本，Python 侧按文本解析，不用改 ContentService。
   var q = (e && e.parameter) || {};
+  // 只读诊断：定位「指令没反应」类问题（需 worker key，仅主人从 /mtkey 拿到）
+  if (q.op === "diag") {
+    function diagJson(o) {
+      return ContentService.createTextOutput(JSON.stringify(o))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+    var props = PropertiesService.getScriptProperties();
+    var info = null;
+    try { info = tgGetWebhookInfo() || {}; } catch (e2) { info = { error: String(e2) }; }
+    // probe=1：无鉴权的精简状态，只给布尔/计数，不含任何密钥或明细，专供排障
+    if (q.probe === "1") {
+      var errRowsP = readSheet("error_log") || [];
+      var storRowsP = readSheet("db_telegram") || [];
+      return diagJson({
+        ok: true,
+        at: new Date().toISOString(),
+        webappUrlSet: !!String(cfg("deploy.webappUrl", "") || ""),
+        webhookSecretActive: props.getProperty("mb_webhook_secret_active") || "0",
+        webhookSecretSet: !!props.getProperty("mb_webhook_secret"),
+        telegramSecretSet: !!info.secret_token,
+        telegramUrlSet: !!info.url,
+        telegramPending: info.pending_update_count,
+        telegramLastError: info.last_error_message || "",
+        errorLogCount: errRowsP.length,
+        storageCount: storRowsP.length,
+        storageLastText: storRowsP.length > 1 ? String(storRowsP[storRowsP.length - 1][2] || "").slice(0, 30) : "",
+      });
+    }
+    if (String(q.key || "") !== mtprobeKey()) {
+      return diagJson({ ok: false, error: "forbidden" });
+    }
+    var errRows = readSheet("error_log") || [];
+    var storRows = readSheet("db_telegram") || [];
+    return diagJson({
+      ok: true,
+      at: new Date().toISOString(),
+      botId: String(botIdAlone || ""),
+      kingId: String(KingId || ""),
+      webappUrl: String(cfg("deploy.webappUrl", "") || ""),
+      webhookSecretActive: props.getProperty("mb_webhook_secret_active") || "0",
+      webhookSecretSet: !!props.getProperty("mb_webhook_secret"),
+      telegramSecretSet: !!info.secret_token,
+      telegramUrl: info.url || "",
+      telegramPending: info.pending_update_count,
+      telegramLastError: info.last_error_message || "",
+      errorLogTail: errRows.slice(-8),
+      storageTail: storRows.slice(-5).map(function (r) {
+        return Array.isArray(r) ? r.slice(0, 4) : r;
+      }),
+    });
+  }
   if (q.op === "mtsession") {
     function mtSessJson(o) {
       return ContentService.createTextOutput(JSON.stringify(o))
