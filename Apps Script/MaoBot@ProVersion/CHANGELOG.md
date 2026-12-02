@@ -5,6 +5,16 @@
 
 ---
 
+## 2026-12-02（再续）· 修复 /mtkey 无响应 + 只读诊断端点
+
+- **根因**：`/mtkey` 配置卡片里写了字面 `再私聊发 /probe mt <链接>`，裸 `<链接>` 被 Telegram 当作 HTML 标签解析，返回
+  `can't parse entities: Unsupported start tag "链接" at byte offset 432`，整条消息发送失败 —— 用户侧表现就是「发了没反应」。
+  同类裸串 `/webhook bind <你的 /exec 地址>` 在 `uiFail` body 里也一并改成无尖括号写法。
+- **回归测试**：新增断言校验 `/mtkey` 卡片不含裸中文尖括号，防止复发（616 项全绿）。
+- **排障能力**：`doGet?op=diag&key=<worker_key>` 只读诊断端点（与 webhook 鉴权分离、仅主人从 `/mtkey` 取 key），
+  返回 webhook secret 启用状态、Telegram webhook 状态、error_log / db_telegram 尾部，用于定位「指令没反应」类问题。
+  本次靠它读到 `error_log` 里的真实报错才确认根因（本地 E2E 全绿、线上代码最新时，唯一可疑的就是投递失败）。
+
 ## 2026-12-02（续）· MTProto 桥接（/probe mt + 用户账号 session）
 
 > 规模：15 个模块（含 Secrets.gs）· 约 14210 行 · 610 项冒烟测试全绿 · 590 处顶层声明 0 重复。

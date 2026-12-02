@@ -2242,6 +2242,11 @@ section("㉞ MTProto 任务桥接");
 
 ok(!!findCommand("mtkey"), "★ /mtkey 已注册且为 owner 级");
 ok(findCommand("mtkey").level === "owner", "★ /mtkey 仅主人可用");
+/* 回归：/mtkey 卡片曾因裸 <链接> 被 Telegram 判 Unsupported start tag，整条消息发不出去 */
+CONFIG.deploy.webappUrl = "https://script.google.com/macros/s/TEST/exec";
+const mtKeyCard = cmdMtKey({ chatId: "777777", userId: "777777", isGroup: false, isKing: true }, "");
+ok(!/<[\u4e00-\u9fa5]/.test(mtKeyCard), "★ /mtkey 卡片无裸中文尖括号（否则 Telegram 拒发）");
+ok(mtKeyCard.indexOf("worker_key") !== -1, "★ /mtkey 卡片含 worker_key");
 const probeDefNow = findCommand("probe");
 ok(probeDefNow.usage.indexOf("/probe mt") !== -1, "★ /probe 说明里带 mt 子命令");
 

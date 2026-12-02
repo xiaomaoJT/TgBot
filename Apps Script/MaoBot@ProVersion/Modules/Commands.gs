@@ -1195,7 +1195,7 @@ function cmdWebhookScan(ctx) {
     return uiFail("仍然没找到正式地址", [
       esc(r.error),
       "",
-      "<i>最快的办法：直接用 /webhook bind <你的 /exec 地址> 手工绑一次。</i>",
+      "<i>最快的办法：直接用 /webhook bind 空格加你的 /exec 地址手工绑一次。</i>",
     ]);
   }
 
@@ -2185,7 +2185,7 @@ function cmdMtKey(ctx, args) {
       "本机执行：",
       uiMono("python3 Tools/mtprobe.py --worker"),
       "",
-      "再私聊发 /probe mt <链接> 即可触发。",
+      "再私聊发 /probe mt 空格加频道链接即可触发。",
     ],
     footer: "key 泄露等于别人能替你投递任务，别外发",
   });

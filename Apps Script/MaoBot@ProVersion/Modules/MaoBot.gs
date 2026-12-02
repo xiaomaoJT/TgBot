@@ -211,33 +211,14 @@ function doGet(e) {
       return ContentService.createTextOutput(JSON.stringify(o))
         .setMimeType(ContentService.MimeType.JSON);
     }
-    var props = PropertiesService.getScriptProperties();
-    var info = null;
-    try { info = tgGetWebhookInfo() || {}; } catch (e2) { info = { error: String(e2) }; }
-    // probe=1：无鉴权的精简状态，只给布尔/计数，不含任何密钥或明细，专供排障
-    if (q.probe === "1") {
-      var errRowsP = readSheet("error_log") || [];
-      var storRowsP = readSheet("db_telegram") || [];
-      return diagJson({
-        ok: true,
-        at: new Date().toISOString(),
-        webappUrlSet: !!String(cfg("deploy.webappUrl", "") || ""),
-        webhookSecretActive: props.getProperty("mb_webhook_secret_active") || "0",
-        webhookSecretSet: !!props.getProperty("mb_webhook_secret"),
-        telegramSecretSet: !!info.secret_token,
-        telegramUrlSet: !!info.url,
-        telegramPending: info.pending_update_count,
-        telegramLastError: info.last_error_message || "",
-        errorLogCount: errRowsP.length,
-        storageCount: storRowsP.length,
-        storageLastText: storRowsP.length > 1 ? String(storRowsP[storRowsP.length - 1][2] || "").slice(0, 30) : "",
-      });
-    }
     if (String(q.key || "") !== mtprobeKey()) {
       return diagJson({ ok: false, error: "forbidden" });
     }
+    var props = PropertiesService.getScriptProperties();
     var errRows = readSheet("error_log") || [];
     var storRows = readSheet("db_telegram") || [];
+    var info = null;
+    try { info = tgGetWebhookInfo() || {}; } catch (e2) { info = { error: String(e2) }; }
     return diagJson({
       ok: true,
       at: new Date().toISOString(),
