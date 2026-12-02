@@ -2,9 +2,9 @@
   <img src="https://img.shields.io/badge/TgBot%40XiaoMao-ProVersion-blue?style=for-the-badge" alt="version" />
   <img src="https://img.shields.io/badge/%E6%88%90%E6%9C%AC-%E5%AE%8C%E5%85%A8%E5%85%8D%E8%B4%B9-brightgreen?style=for-the-badge" alt="free" />
   <img src="https://img.shields.io/badge/Google%20Apps%20Script-Platform-orange?style=for-the-badge" alt="platform" />
-  <img src="https://img.shields.io/badge/Bot%20API-10.3-9cf?style=for-the-badge" alt="botapi" />
-  <img src="https://img.shields.io/badge/%E5%86%92%E7%83%9F%E6%B5%8B%E8%AF%95-365%20passed-success?style=for-the-badge" alt="tests" />
-  <img src="https://img.shields.io/badge/%E5%8F%AF%E5%AE%89%E5%85%A8%E5%BC%80%E6%BA%90-✓-important?style=for-the-badge" alt="opensource" />
+  <img src="https://img.shields.io/badge/Telegram-Bot%20API-blue?style=for-the-badge" alt="botapi" />
+  <img src="https://img.shields.io/badge/%E5%86%92%E7%83%9F%E6%B5%8B%E8%AF%95-634%20passed-success?style=for-the-badge" alt="tests" />
+  <img src="https://img.shields.io/badge/%E5%8F%AF%E5%AE%89%E5%85%A8%E5%BC%80%E6%BA%90-%E2%9C%93-important?style=for-the-badge" alt="opensource" />
   <img src="https://img.shields.io/badge/License-MIT-yellow?style=for-the-badge" alt="license" />
 </p>
 
@@ -19,10 +19,10 @@
 
 > ## 👋 这是什么
 >
-> 一个跑在 **Google Apps Script（GAS）** 上的 Telegram 机器人：用免费额度实现**超级群管**、**多源接口查询**、**多模型 AI 对话 / 干活**、**频道监听与关键词推送**、**富消息 / 临时消息**、**中英文切换**等能力。
+> 一个跑在 **Google Apps Script（GAS）** 上的 Telegram 机器人：用免费额度实现**超级群管**、**多源接口查询**、**多模型 AI 对话 / 干活**、**频道监听与关键词推送**、**富消息 / 临时消息**、**中英文切换**，以及按链接读取并下载**受保护频道视频**的 MTProto 通道。
 >
 > 仓库里目前有两套可并存、可回滚的代码：
-> - 🌟 **`MaoBot@ProVersion`（重构版）** —— 本仓库的**首选版本**，建议所有人从这里开始。修掉了官方的真 Bug、淘汰了失效接口、把 Telegram 官方能力真正用起来，并新增三块能力层。
+> - 🌟 **`MaoBot@ProVersion`（重构版）** —— 本仓库的**首选版本**，建议所有人从这里开始。修掉官方版的真 Bug、淘汰失效接口、把 Telegram 官方能力真正用起来，并补齐 AI / 频道 / 消息外观 / MTProto 四块能力层。
 > - 🧱 `MaoBot@OfficialVersion`（正式版 V1.74）—— 稳定维护的模块化版本，作为**兜底与对照**保留。
 
 <p align="center">
@@ -33,28 +33,30 @@
 
 ## 🌟 推荐版本：ProVersion（重构版）
 
-> 在官方版 `MaoBot@OfficialVersion`（V1.74）基础上做的一次**结构性重构**：修掉真正的 Bug、淘汰失效接口、把 Telegram 官方能力真正用起来，并把「消息外观」与「指令管理」收敛成可维护的两层；又补了三块**新能力层**——**富消息 / 临时消息**、**多模型 AI**、**频道监听与关键词推送**，以及**热更新**链路。
+> 在官方版 `MaoBot@OfficialVersion`（V1.74）基础上做的一次**结构性重构**：修 Bug、换失效接口、把官方能力用起来，把「消息外观」与「指令管理」收敛成可维护的两层；再补上**多模型 AI**、**频道监听与关键词推送**、**富消息 / 临时消息**、**受保护内容 MTProto 通道**四块能力，以及完整的**热更新**链路。
 >
 > 原版目录**完整保留、未做任何改动**，两个版本可并存、可随时回滚。
 
-**当前规模**：15 个模块（含 Secrets.gs）· 约 12655 行 · 408 项冒烟测试全绿 · 537 处顶层声明 0 重复
+**当前规模**：15 个模块（含 Secrets.gs）· 约 14263 行 · 634 项冒烟测试全绿 · 590 处顶层声明 0 重复
 
-### ✨ 相对官方版的新增要点汇总
+### ✨ 核心亮点
 
-| # | 能力 | 说明 |
+| # | 亮点 | 说明 |
 |:-:|:-----|:-----|
 | 1 | 🐞 **18 处真 Bug 根治** | 入群检测从未生效、回调按钮一直转圈、关键字误触发管理指令、超长消息丢失、重复回复… 全部修掉 |
 | 2 | 🔌 **失效接口 → 多源故障转移** | 不再绑死单域名，任一源挂了自动切下一源，全挂也友好提示而非「机器人哑掉」 |
-| 3 | ⭐ **富消息 + 临时消息** | 真表格卡片；群内查询「只看得到自己的结果」不刷屏；定时自动消失替代手工删消息 |
-| 4 | 🧠 **多模型 AI 能力层** | 12 家免费模型注册表 + 故障转移 + 配额保护；`/ai` 对话、`/img` 生图等干活类指令 |
-| 5 | 📡 **频道监听 · 查询 · 关键词推送** | 订阅频道、历史检索、命中关键词自动转发到群 |
-| 6 | 🌐 **中英文切换 i18n** | 按聊独立切换，英文为代码内预置文案，**不调用任何翻译接口**；群聊仅管理员可改，防滥用 |
-| 7 | 🔗 **热更新链路（四条路）** | 远端清单 → 在线覆盖 → 自动发版；改完代码一行 `bash Tools/push.sh` 同步到 GAS |
-| 8 | 🏗 **两个结构性改进** | ① 1 个调度器 + 任务队列（解除 GAS 触发器上限）② 声明式指令注册表（加指令改一处） |
-| 9 | 🩹 **Webhook 302 真因根治 + 自愈** | `doPost` 改回 200 不再重定向；探测到 302 自动装轮询自愈；`/mode` 手动切 polling / webhook |
-| 10 | 🔐 **密钥外移 Secrets.gs（可安全开源）** | 真实密钥移出 `Params.gs`，clone 后 `cp Secrets.gs.example Secrets.gs` 填值即可 |
+| 3 | 🧠 **多模型 AI 能力层** | 12 家免费模型注册表 + 故障转移 + 配额保护；对话 / 摘要 / 写码 / 润色 / 看图 / 群聊总结 / 待办提取 |
+| 4 | 📡 **频道监听 · 查询 · 关键词推送** | 订阅频道、历史检索、命中关键词自动转发到群，单帖最多推 5 个目标 |
+| 5 | ⭐ **富消息 + 临时消息** | 真表格卡片；群内查询「只看得到自己的结果」不刷屏；定时自动消失替代手工删消息 |
+| 6 | 🔓 **受保护内容 / MTProto 通道** | 按频道消息链接下载「禁止保存」的视频，以新消息回传、长按即可保存（仅限你有权访问的内容） |
+| 7 | 🌐 **中英文切换 i18n** | 按聊独立切换，英文为代码内预置文案，**不调用任何翻译接口**；群聊仅管理员可改，防滥用 |
+| 8 | 🔗 **热更新链路（四条路）** | 远端清单 → 在线覆盖 → 自动发版；改完代码一行 `bash Tools/push.sh` 同步到 GAS |
+| 9 | 🏗 **两个结构性改进** | ① 1 个调度器 + 任务队列（解除 GAS 触发器上限）② 声明式指令注册表（加指令改一处） |
+| 10 | 🩹 **Webhook 302 真因根治 + 自愈** | `doPost` 直接 200 不再重定向；`/mode` 手动切 polling / webhook；只读 `?op=diag` 端点排障 |
+| 11 | 🎯 **指令体验精细化** | 输入联想覆盖 `/app` `/free`；群聊精确识别 `@Xiao_MaoMao_bot`、主人消息不误删、裸指令给提示、help 重排 |
+| 12 | 🔐 **密钥外移 Secrets.gs（可安全开源）** | 真实密钥移出 `Params.gs`，clone 后 `cp Secrets.gs.example Secrets.gs` 填值即可 |
 
-> 完整修正清单见 **[Pro 版源码解析](./Apps%20Script/MaoBot%40ProVersion/README.md)**，能力路线图见 **[ROADMAP.md](./Apps%20Script/MaoBot%40ProVersion/ROADMAP.md)**。
+> 完整修正清单见 **[Pro 版源码解析](./Apps%20Script/MaoBot%40ProVersion/README.md)**，变更记录见 **[CHANGELOG](./Apps%20Script/MaoBot%40ProVersion/CHANGELOG.md)**。
 
 ### 🚀 Pro 版本部署（三步）
 
@@ -71,14 +73,35 @@
 
 ------------
 
+## 🧩 能力全景
+
+### 🔍 查询与工具
+`/weather` 天气 · `/hot` 热榜 · `/app` 免费兑换码（SU 注册态每人每天 3 次）· `/free` 免费查询（不限额、默认趋势 T）· `/ip` · `/phone` · `/calc`（手写解析器，不用 `eval`）· `/tr` 翻译 · `/short` 短链 · `/qr` 二维码 · `/img` 生图 · `/t` 时间 · `/file` · `/encode` · `/poll` 投票
+
+### 🧠 多模型 AI
+`/ai` 多轮对话 · `/sum` 摘要 · `/ask` 提问 · `/code` 写码排错 · `/polish` 润色 · `/see` 看图 · `/digest` 群聊总结 · `/todo` 待办提取 · `/models` 模型与额度
+
+### 📡 频道
+`/ch`（列表）`add` `del` `key` `on` `off` `test` `log` —— 订阅频道、查历史、关键词命中自动转发，推送卡片带「查看原帖」「暂停监听」按钮。
+
+### 🎛 群管与自动化
+`/info` `/stat` `/top` `/rules` `/topic` · `/manage` `/ban` `/kick` `/mute` `/warn` `/purge` `/invite` `/settings` `/auth`（权限管理）· `/say`（主人代发 / 回复）· 敏感词 DFA 过滤 · 反刷屏 · 入群按钮验证 · 警告累计自动移出 · 群级功能开关面板 · 每日维护。主人与 Telegram 系统号 777000 的消息**永不误删**。
+
+### 🔓 受保护内容 / MTProto 通道
+`/probe <链接>` Bot API 实测转发 / 复制可行性 · `/probe mt <链接>` 本地 MTProto 只读诊断 · `/probe mt <链接> --send` 下载并以新消息发回原聊天（长按保存）· `/mtkey` 取 worker 配置 · `/session set|show|clear` 管理用户账号 session。GAS 只下单收结果，真正的读取 / 下载在本机 `Tools/mtprobe.py --worker`（Pyrogram）执行。教程见 [COURSE.md 第十课](./Apps%20Script/MaoBot%40ProVersion/COURSE.md)。
+
+### 🛠 主人维护
+`/health` `/webhook` `/sync` `/reload` `/push` `/word` `/kw` `/db` `/king` `/mode` `/apicheck` · `doGet?op=diag&key=...` 只读诊断 · Webhook 密钥自管理 · 本地 634 项冒烟测试（`bash Tests/run.sh`，不联网、不耗配额）。
+
+------------
+
 ## 🧭 快速导航
 
 ### 🌟 Pro 版本（推荐首选）
 
 - 📘 [Pro 版源码解析](./Apps%20Script/MaoBot%40ProVersion/README.md) —— 架构、模块清单、修正的问题清单
-- 🚀 [Pro 版部署教程（图文）](./Apps%20Script/MaoBot%40ProVersion/COURSE.md) ✅
+- 🚀 [Pro 版部署教程（图文）](./Apps%20Script/MaoBot%40ProVersion/COURSE.md) ✅ —— 含第十课「受保护内容与 MTProto 通道」
 - 🗂️ [Pro 版数据表说明](./Apps%20Script/MaoBot%40ProVersion/DB/COURSE.md)
-- 📈 [Pro 版能力路线图 ROADMAP](./Apps%20Script/MaoBot%40ProVersion/ROADMAP.md) —— 基于 Bot API 10.3 与 GAS 配额
 - 🖼️ [Pro 版功能概览（图文 / 长图）](./Apps%20Script/MaoBot%40ProVersion/%E5%8A%9F%E8%83%BD%E6%A6%82%E8%A7%88.md)
 - 📝 [Pro 版更新日志 CHANGELOG](./Apps%20Script/MaoBot%40ProVersion/CHANGELOG.md)
 
@@ -100,9 +123,9 @@
 ## 📂 目录构成
 
 + 📁 [Apps Script](./Apps%20Script) **总目录**
-  + 🌟 **MaoBot@ProVersion** —— 🆕 重构版「模块化 + 多源容错 + 官方能力全接入」**（推荐）**
+  + 🌟 **MaoBot@ProVersion** —— 🆕 重构版「模块化 + 多源容错 + 官方能力全接入 + MTProto 通道」**（推荐）**
     + **Modules** —— 15 个模块（配置 / 密钥 / 工具 / 基建 / i18n / TG API / UI / 接口 / AI / 频道 / 热更新 / 指令 / 群管 / 调度 / 入口）
-    + **Tools** —— 本地构建脚本（build / push / verify / 测试）
+    + **Tools** —— 本地构建脚本（build / push / verify / MTProto worker）
     + **Tests** —— 本地冒烟测试（Node 运行，不联网、不耗配额）
     + **DB** —— 数据表结构说明
     + **deploy** —— 热更新清单
@@ -132,35 +155,6 @@
 <img src="https://img.shields.io/badge/WeChat-小帽集团-green" alt="wechat" style="margin-bottom: 5px;" />
 </a>
 </div>
-
-------------
-
-## 📋 To-Do / 待办列表
-
-**1、图文消息** [开发完成 🎉] 「V1.20+」
-
-- 图文消息
-
-**2、频道消息监听、查询、关键词推送** [ProVersion 已完成 🎉]
-
-- 频道监听 / 历史查询 / 关键词推送
-
-**3、消息自动删除 / 临时消息** [开发完成 🎉] 「V1.30+」
-
-- 受限于 GAS，旧版高并发仅 20 次 / 30s
-- 🆕 **ProVersion 已解除限制**：改用「1 个分钟级调度器 + 任务队列表」，触发器数量恒为 1
-
-**4、热更新** [ProVersion 已完成 🎉]
-
-- 热更新（`push.sh` / 远端清单覆盖）
-
-**5、敏感词动态配置** [开发完成 🎉] 「V1.54+ / ProVersion 已完善」
-
-- 动态新增 / 删除，`/word add|del|list`
-
-**6、Telegram 官方能力全量接入** [ProVersion 开发完成 🎉] 「Bot API 10.3」
-
-- 命令面板、回调应答、消息原地编辑翻页、内联模式、表情回应、邀请链接、入群审批、频道身份封禁、话题群、批量删除、Webhook 自管理
 
 ------------
 
