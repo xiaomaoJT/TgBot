@@ -300,6 +300,10 @@ const COMMANDS = [
     usage: "/mode 或 /mode polling|webhook",
     examples: ["/mode", "/mode polling", "/mode webhook"],
     desc: "查看 / 切换接入模式（轮询 or Webhook）", handler: cmdMode },
+  { cmd: "probe", alias: [], cat: "维护", level: "owner", menu: false, eph: true,
+    usage: "/probe <频道消息链接>",
+    examples: ["/probe https://t.me/zukong_tv/34632", "/probe t.me/zukong_tv/34632"],
+    desc: "诊断频道链接：能否复制、是否受保护", handler: cmdProbe },
 ];
 
 /** 指令查找索引（含别名） */
@@ -1824,4 +1828,147 @@ function cmdKing(ctx, args) {
     body: body,
     footer: "改完立即生效，不用 push",
   });
+}
+
+/* ----------------------------------------------------------------------------
+ * 九、频道链接诊断（/probe）
+ * ----------------------------------------------------------------------------
+ * 目的：用一条真实链接一次性回答三个问题——
+ *   ① bot 在源频道里吗？（getChatMember）
+ *   ② 能不能把历史消息复制出来？（forwardMessage / copyMessage）
+ *   ③ 复制出来的消息还带保护标记吗？（has_protected_content）
+ *
+ * 注意 Bot API 的返回结构差异：
+ *   · forwardMessage 返回完整 Message（含 has_protected_content），但受保护频道会直接报错；
+ *   · copyMessage  只返回 MessageId，读不到保护标记，但通常能绕过 forward 限制。
+ * 所以两步都要试，互相印证，不能只看一个。
+ * --------------------------------------------------------------------------*/
+
+/** 从 t.me 链接里解析出 {chat, mid}；解析失败返回 null */
+function probeParseLink(raw) {
+  var s = String(raw || "").trim();
+  // 允许整段就是链接，也允许混在句子里
+  var m = s.match(/(?:https?:\/\/)?(?:www\.)?t\.me\/([A-Za-z0-9_]+)\/(\d+)/i);
+  if (!m) return null;
+  return { chat: "@" + m[1], mid: Number(m[2]) };
+}
+
+/** 只做诊断：复制消息到当前聊天，并读取保护标记，不写任何业务数据 */
+function cmdProbe(ctx, args) {
+  var p = probeParseLink(args);
+  if (!p) {
+    return uiUsage("/probe", "/probe <公开频道消息链接>", [
+      "/probe https://t.me/zukong_tv/34632",
+      "/probe t.me/zukong_tv/34632",
+    ]);
+  }
+
+  var body = [
+    uiKV("源频道", probeCode(p.chat)),
+    uiKV("消息 ID", probeCode(String(p.mid))),
+  ];
+
+  // ① bot 在不在源频道（成员/管理员才看得到内容）
+  var member = tg("getChatMember", { chat_id: p.chat, user_id: botIdAlone }, { silent: true });
+  var status = get(member, "status", "");
+  var inChat = !!status && status !== "left" && status !== "kicked";
+  body.push(
+    uiKV(
+      "Bot 身份",
+      status ? String(status) : "查不到（bot 可能不在频道内）",
+      inChat ? "✅" : "❌"
+    )
+  );
+  if (!inChat) {
+    body.push("");
+    body.push("先把 bot 加进该频道并给「查看消息」权限，否则后面两步都会失败。");
+  }
+
+  // ② forwardMessage：成功时返回完整 Message，能直接读保护标记
+  var fwd = tgCallFull(
+    "forwardMessage",
+    {
+      chat_id: ctx.chatId,
+      from_chat_id: p.chat,
+      message_id: p.mid,
+    },
+    { silent: true, retry: 0 }
+  );
+  if (fwd.ok) {
+    var protectedFlag = !!get(fwd.result, "has_protected_content", false);
+    body.push(
+      uiKV("转发（带来源）", "成功", "✅")
+    );
+    body.push(
+      uiKV(
+        "内容保护",
+        protectedFlag ? "有保护（转发出来仍不能下载）" : "无保护（可下载）",
+        protectedFlag ? "⚠️" : "✅"
+      )
+    );
+    var media = get(fwd.result, "video", null) || get(fwd.result, "document", null) || get(fwd.result, "animation", null);
+    if (media) {
+      body.push(
+        uiKV("媒体", (get(media, "file_name", "") || "视频") + " · " + Number(get(media, "file_size", 0)) + " 字节")
+      );
+    }
+  } else {
+    body.push(
+      uiKV(
+        "转发（带来源）",
+        "失败：" + clip(String(fwd.error || fwd.code), 60),
+        "❌"
+      )
+    );
+    body.push("<i>受保护频道通常会拒绝转发，属正常现象；继续看下面的复制结果。</i>");
+  }
+
+  // ③ copyMessage：绕过转发限制，但只返回 MessageId
+  var cp = tgCallFull(
+    "copyMessage",
+    {
+      chat_id: ctx.chatId,
+      from_chat_id: p.chat,
+      message_id: p.mid,
+    },
+    { silent: true, retry: 0 }
+  );
+  if (cp.ok) {
+    body.push(
+      uiKV("复制（无来源）", "成功 · 新消息 #" + get(cp.result, "message_id", "?"), "✅")
+    );
+    if (!fwd.ok) {
+      body.push("<i>copyMessage 只返回消息号，拿不到保护标记；请直接长按刚发来的视频，看能否保存。</i>");
+    }
+  } else {
+    body.push(
+      uiKV(
+        "复制（无来源）",
+        "失败：" + clip(String(cp.error || cp.code), 60),
+        "❌"
+      )
+    );
+  }
+
+  body.push("");
+  if (fwd.ok && !protectedFlag) {
+    body.push("结论：这条消息可以原样复制出来，且能下载——用 copyMessage 就能实现。");
+  } else if (cp.ok) {
+    body.push("结论：能复制出来，但转发被拒/带保护，下载大概率仍被限制，需要「下载后重传」。");
+  } else if (inChat) {
+    body.push("结论：bot 在频道内但仍取不到消息，可能是历史消息不可见或权限不足。");
+  }
+
+  return uiCard({
+    status: cp.ok ? "ok" : "warn",
+    title: "频道链接诊断",
+    subtitle: "只测不落地，复制出的消息已发到当前聊天",
+    body: body,
+    footer: "建议私聊里用：群组中发会让大家看到这条消息",
+  });
+}
+
+/** 诊断卡片里的等宽代码片段（避免把用户链接拼进 HTML） */
+function probeCode(s) {
+  return uiMono(s);
 }

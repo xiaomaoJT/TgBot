@@ -10,6 +10,7 @@ const __routes = [];       // 外部接口的假响应 [{ match, body, code }]
 const __failMethods = {};  // Telegram 方法故障注入 { sendRichMessage: 404 }
 let __langFail = false;    // 是否让 LanguageApp 抛异常（测降级）
 let __ephFail = false;     // 只让"临时消息"这一路失败
+let __probeProtected = false; // /probe 诊断：模拟源消息带保护标记
 
 /**
  * 注册一条外部接口的假响应。
@@ -186,7 +187,14 @@ const UrlFetchApp = {
       return fake(true);
     if (method === "getMyCommands") return fake([]);
     if (method === "getUpdates") return fake([]);
-    if (method === "forwardMessage" || method === "copyMessage") return fake({ message_id: 999 });
+    /* /probe 诊断用：forward 返回完整 Message（可读保护标记），copy 只返回 MessageId */
+    if (method === "forwardMessage")
+      return fake({
+        message_id: 998,
+        has_protected_content: !!__probeProtected,
+        video: { file_id: "FID_PROBE", file_size: 2048000, file_name: "probe.mp4" },
+      });
+    if (method === "copyMessage") return fake({ message_id: 999 });
     return fake({ message_id: TL_CALLS.length, chat: { id: chatId, type: "supergroup" } });
   },
 };

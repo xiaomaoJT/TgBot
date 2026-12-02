@@ -2168,6 +2168,73 @@ getSS().getSheetByName("db_telegram")._set(3, 2, "777000");
 ok(deleteRecentMessages("-1001234567890", "777000", 24) === 0,
   "★ deleteRecentMessages 对 777000 直接返回 0");
 
+/* ---- ⑨ /probe 频道链接诊断 ---- */
+section("㊴ /probe 频道链接诊断");
+
+ok(!!findCommand("probe") && findCommand("probe").level === "owner",
+  "★ /probe 已注册且为 owner 级");
+ok(findCommand("probe").eph === true, "★ /probe 用临时消息回复（不暴露诊断细节）");
+
+/* 链接解析 */
+const pp1 = probeParseLink("https://t.me/zukong_tv/34632");
+ok(pp1 && pp1.chat === "@zukong_tv" && pp1.mid === 34632, "★ 解析完整 https 链接");
+const pp2 = probeParseLink("t.me/zukong_tv/123");
+ok(pp2 && pp2.chat === "@zukong_tv" && pp2.mid === 123, "★ 解析无协议头链接");
+const pp3 = probeParseLink("看这个 https://t.me/zukong_tv/999?single 谢谢");
+ok(pp3 && pp3.mid === 999, "★ 混在句子里的链接也能解析");
+ok(probeParseLink("不是链接") === null, "★ 非链接返回 null");
+
+/* 参数提示 */
+resetCalls();
+const probeBad = cmdProbe({ chatId: "777777", userId: "777777", isGroup: false, isKing: true }, "not-a-link");
+ok(typeof probeBad === "string" && probeBad.indexOf("/probe") !== -1,
+  "★ 非法参数给出用法提示");
+ok(callsOf("forwardMessage").length === 0 && callsOf("copyMessage").length === 0,
+  "★ 非法参数不发任何 API 请求");
+
+/* 正常诊断：无保护 */
+__probeProtected = false;
+resetCalls();
+const probeCtx = { chatId: "777777", userId: "777777", isGroup: false, isKing: true };
+const probeOk = cmdProbe(probeCtx, "https://t.me/zukong_tv/34632");
+ok(typeof probeOk === "string" && probeOk.indexOf("频道链接诊断") !== -1,
+  "★ 输出诊断卡片");
+ok(callsOf("getChatMember").length === 1, "★ 查一次 bot 在源频道的身份");
+ok(callsOf("forwardMessage").length === 1, "★ 试一次 forwardMessage 读保护标记");
+ok(callsOf("copyMessage").length === 1, "★ 试一次 copyMessage 验证可复制");
+const fwdCall = callsOf("forwardMessage")[0];
+ok(fwdCall.body.from_chat_id === "@zukong_tv" && fwdCall.body.message_id === 34632,
+  "★ forward 参数来自链接解析");
+const cpCall = callsOf("copyMessage")[0];
+ok(cpCall.body.chat_id === "777777", "★ copy 目标为当前聊天");
+ok(probeOk.indexOf("无保护（可下载）") !== -1, "★ 无保护时明确提示可下载");
+ok(probeOk.indexOf("可以原样复制出来") !== -1, "★ 无保护时给出可执行结论");
+
+/* 带保护 */
+__probeProtected = true;
+resetCalls();
+const probeProt = cmdProbe(probeCtx, "https://t.me/zukong_tv/34632");
+ok(probeProt.indexOf("有保护（转发出来仍不能下载）") !== -1,
+  "★ 识别出保护标记");
+ok(probeProt.indexOf("下载后重传") !== -1, "★ 带保护时给出 MTProto 重传结论");
+__probeProtected = false;
+
+/* 机器人不在频道：getChatMember 故障注入 */
+__failMethods.getChatMember = 400;
+resetCalls();
+const probeNoMember = cmdProbe(probeCtx, "https://t.me/zukong_tv/34632");
+ok(probeNoMember.indexOf("查不到") !== -1 || probeNoMember.indexOf("先把 bot 加进") !== -1,
+  "★ bot 不在频道时提示先加频道");
+delete __failMethods.getChatMember;
+
+/* 通过完整消息入口发指令（owner 权限） */
+resetCalls();
+post(mkUpdate("/probe https://t.me/zukong_tv/34632", { chatType: "private", fromId: 777777 }));
+ok(callsOf("copyMessage").length === 1, "★ 私聊发 /probe 能走到诊断");
+resetCalls();
+post(mkUpdate("/probe https://t.me/zukong_tv/34632", { chatType: "private", fromId: 888888 }));
+ok(callsOf("copyMessage").length === 0, "★ 非主人发 /probe 被拒绝");
+
 /* ============================================================ */
 console.log("\n" + "=".repeat(46));
 console.log("通过 " + PASS + " 项，失败 " + FAIL + " 项");
