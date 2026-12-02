@@ -2346,6 +2346,71 @@ ok(typeof diagOk.webhookSecretActive === "string" && !!diagOk.webhookUrl !== und
 ok(Array.isArray(diagOk.errorLogTail) && Array.isArray(diagOk.storageTail),
   "★ 诊断返回日志尾部");
 
+/* ---------------------------------------------------------- 
+ * ㉟ 受保护内容下载回传闭环（/probe mt --send）
+ * ---------------------------------------------------------- */
+section("㉟ 下载回传闭环");
+
+PropertiesService.getScriptProperties().deleteProperty(MTPROBE_QUEUE_PROP);
+const mtSendCard = cmdProbe(mtCtx, "mt https://t.me/zukong_tv/99999 --send");
+ok(mtSendCard.indexOf("下载回传已排队") !== -1, "★ --send 进入下载回传流程");
+ok(mtSendCard.indexOf("长按即可保存") !== -1, "★ 排队卡片说明最终结果可保存");
+const sendTask = mtprobeQueueRead()[0];
+ok(sendTask && sendTask.send === true && sendTask.extra.send === true,
+  "★ 任务顶层与 extra 双写 send 开关（避免字段漂移）");
+ok(sendTask.download === false, "★ 默认不落盘，只回传聊天");
+
+PropertiesService.getScriptProperties().deleteProperty(MTPROBE_QUEUE_PROP);
+const saveAlias = cmdProbe(mtCtx, "mt https://t.me/zukong_tv/99998 --save");
+ok(saveAlias.indexOf("下载回传已排队") !== -1, "★ --save 是 --send 的别名");
+ok(mtprobeQueueRead()[0].send === true, "★ --save 同样投下载回传任务");
+
+PropertiesService.getScriptProperties().deleteProperty(MTPROBE_QUEUE_PROP);
+const prefixFlag = cmdProbe(mtCtx, "mt --send https://t.me/zukong_tv/99997");
+ok(prefixFlag.indexOf("下载回传已排队") !== -1, "★ --send 放在链接前也能识别");
+
+PropertiesService.getScriptProperties().deleteProperty(MTPROBE_QUEUE_PROP);
+cmdProbe(mtCtx, "mt https://t.me/zukong_tv/99996");
+const diagTask = mtprobeQueueRead()[0];
+ok(diagTask.send === false && !diagTask.extra.send, "★ 不带 --send 保持纯诊断");
+ok(mtKeyCard.indexOf("--send") !== -1, "★ /mtkey 配置卡片含 --send 用法");
+ok(!/<[\u4e00-\u9fa5]/.test(mtSendCard), "★ 下载回传卡片无裸中文尖括号");
+
+/* worker 回传：sent=true 显示下载回传卡片 + 真实身份 */
+resetCalls();
+const sentBody = JSON.stringify({
+  id: "x", chatId: "777777",
+  lines: ["✅ download_media 成功", "📤 已发回原聊天，Telegram 里长按即可保存。"],
+  identity: "用户账号", sent: true,
+});
+doPost({ parameter: { op: "mtresult", key: keyNow }, postData: { contents: sentBody } });
+ok(callsOf("sendMessage").length === 1, "★ 下载回传结果发回一次");
+const sentText = callsOf("sendMessage")[0].body.text;
+ok(sentText.indexOf("MTProto 下载回传") !== -1, "★ sent=true 显示下载回传标题");
+ok(sentText.indexOf("用户账号身份") !== -1, "★ 结果卡片显示真实身份而非写死 bot token");
+ok(sentText.indexOf("长按即可保存") !== -1, "★ 结果卡片提示可保存");
+
+/* worker 回传：无 sent 仍是诊断卡片，并引导下一步 */
+resetCalls();
+const diagBody = JSON.stringify({
+  id: "y", chatId: "777777", lines: ["ℹ️ 仅诊断"], identity: "bot token",
+});
+doPost({ parameter: { op: "mtresult", key: keyNow }, postData: { contents: diagBody } });
+const mtDiagText = callsOf("sendMessage")[0].body.text;
+ok(mtDiagText.indexOf("MTProto 诊断结果") !== -1, "★ 无 sent 保持诊断标题");
+ok(mtDiagText.indexOf("bot token身份") !== -1, "★ 诊断卡片显示 bot token 身份");
+ok(mtDiagText.indexOf("--send") !== -1, "★ 诊断卡片引导下载回传用法");
+
+/* worker 文本含尖括号也不能被 Telegram 当 HTML 标签拒收 */
+resetCalls();
+const escBody = JSON.stringify({
+  id: "z", chatId: "777777", lines: ["<b>危险</b> & 正常"], identity: "bot token",
+});
+doPost({ parameter: { op: "mtresult", key: keyNow }, postData: { contents: escBody } });
+ok(callsOf("sendMessage")[0].body.text.indexOf("&lt;b&gt;") !== -1,
+  "★ worker 回传文本被 HTML 转义（防 Unsupported start tag）");
+PropertiesService.getScriptProperties().deleteProperty(MTPROBE_QUEUE_PROP);
+
 /* ============================================================ */
 console.log("\n" + "=".repeat(46));
 console.log("通过 " + PASS + " 项，失败 " + FAIL + " 项");

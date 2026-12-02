@@ -576,6 +576,116 @@ node Tools/bundle.js
 
 ---
 
+#### 🔓 第十课 · 受保护内容与 MTProto 通道（从零到「长按保存」）
+
+这节课解决一个问题：**频道里标记「禁止保存」的视频，怎么在 Telegram 里长按保存下来。**
+唯一前提：**这条消息你本来就有权看**。不破登录墙、不碰私有频道、不二次分发。
+
+##### 10.1 为什么 Bot API 不够
+
+- `forwardMessage` 遇到受保护内容会被 Telegram 硬拦（`CHAT_FORWARDS_RESTRICTED`）；
+- `copyMessage` 能绕过转发来源，但复制出来的消息仍带 `has_protected_content`，长按还是存不了；
+- 两者都要求 **bot 已在源频道**。频道不是你管的，就没法让 bot 加进去 —— 这条路直接断。
+
+所以真正的读取/下载走 **MTProto**，放在你自己的 Mac 上跑。GAS 只负责下单和收结果（GAS 没有 TCP 长连接和 AES/RSA，跑不了 MTProto）。
+
+##### 10.2 申请 api_id / api_hash（只做一次）
+
+1. 打开 `https://my.telegram.org/apps`，用你的手机号登录；
+2. 进入 `API development tools`，随便填一个 App 标题/短名，提交；
+3. 记下页面给出的 **App api_id**（数字）和 **App api_hash**（字符串）。
+
+##### 10.3 本机安装与配置
+
+```bash
+python3 -m pip install pyrogram tgcrypto
+cd "你的项目目录"
+cp Tools/mtprobe.local.json.example Tools/mtprobe.local.json
+```
+
+编辑 `Tools/mtprobe.local.json`（**已在 .gitignore，绝不会进仓库**）：
+
+```json
+{
+  "api_id": 123456,
+  "api_hash": "上一步拿到的 api_hash",
+  "bot_token": "你的 BotFather token",
+  "webapp_url": "下一步从 /mtkey 复制",
+  "worker_key": "下一步从 /mtkey 复制"
+}
+```
+
+也可以用环境变量 `TG_API_ID` / `TG_API_HASH` / `TG_BOT_TOKEN` / `MT_WEBAPP_URL` / `MT_WORKER_KEY` 代替文件。
+
+##### 10.4 从 bot 取连接配置
+
+在 Telegram **私聊**发 `/mtkey`，会收到一张配置卡片，里面是 `webapp_url` 和 `worker_key`。把两个值填进上一步的 JSON。
+
+- `worker_key` 与 webhook secret **完全分离**，只服务本地 worker；错误 key 一律拒绝；
+- key 泄露等于别人能替你投递任务，别外发。
+
+##### 10.5（推荐）配置用户账号 session
+
+bot token 身份能否读**未加入**的公开频道历史，取决于 Telegram 服务端行为，需实测；用户账号 session 则确定可读公开频道。
+
+```bash
+# ① 本地交互式登录：输手机号 → 收验证码 →（如启用 2FA）再输密码
+python3 Tools/mtprobe.py --login
+# ② 复制 SESSION BEGIN / END 之间的那一串
+```
+
+私聊发 `/session set` 空格加刚才那串。辅助指令：`/session show`（只露尾部 8 位）、`/session clear`（清除后回退 bot token 身份）。
+
+> ⚠️ session 等同于你的账号密码：只在私聊发，别发到群里、别发给任何人。存进 GAS 私有属性时只做 ROT13 **混淆（不是加密）**，靠脚本属性访问权限兜底。**改完 session 要重启 worker 才会换身份。**
+
+##### 10.6 启动 worker（常驻）
+
+```bash
+python3 Tools/mtprobe.py --worker
+```
+
+看到 `[worker] 启动（用户账号）…` 或 `（bot token）` 就说明连上了。保持这个终端开着（Ctrl+C 停止）。
+
+##### 10.7 三种实际用法
+
+| 场景 | 指令 | 说明 |
+|:-----|:-----|:-----|
+| Bot API 诊断 | `/probe https://t.me/频道/消息号` | 实测 bot 在不在频道、能否转发/复制、是否带保护标记；建议私聊用 |
+| MTProto 只读诊断 | `/probe mt https://t.me/频道/消息号` | 按链接读消息、列媒体，**不下载不落地** |
+| **下载回传（闭环）** | `/probe mt https://t.me/频道/消息号 --send` | worker 下载媒体 → 作为新消息发回当前聊天 → **长按即可保存** |
+
+`--send` 也支持写在链接前面，`--save` 是它的别名。任务 5 分钟过期、队列上限 20 条，worker 拉走即删。
+
+本地也可以直接用命令行（不经过 bot）：
+
+```bash
+python3 Tools/mtprobe.py https://t.me/频道/消息号            # 只读诊断
+python3 Tools/mtprobe.py https://t.me/频道/消息号 --download  # 下载到当前目录
+python3 Tools/mtprobe.py https://t.me/频道/消息号 --send      # 发到收藏夹
+```
+
+> 注意：命令行 `--send` 用的是当前登录身份 —— bot token 下会发到 **bot 自己的收藏夹**（你看不到），想发到你的收藏夹请配置用户账号 session；或直接用上表的 `/probe mt 链接 --send` 回传原聊天。
+
+##### 10.8 排障
+
+| 症状 | 原因 | 处理 |
+|:-----|:-----|:-----|
+| 发 `/probe mt` 一直没结果 | worker 没在跑 / 任务已过期 | 确认终端里 `--worker` 在跑；重新发一次（5 分钟有效） |
+| 读到但显示「消息为空」 | 当前身份读不到该频道 | 配置用户账号 session 后重启 worker |
+| 回传失败或提示超限 | Bot API 单文件上限 50MB | 超限会自动落盘到 worker 当前目录并提示，文件没丢 |
+| 改了 session 不生效 | worker 启动时只拉一次 | 重启 `python3 Tools/mtprobe.py --worker` |
+| bot 指令「完全没反应」 | 消息可能在 Telegram API 层被拒 | `/mtkey` 取 key，浏览器访问 `webapp_url?op=diag&key=你的key` 看 `error_log` 尾部 |
+| 结果卡片身份显示不对 | 老版本写死 bot token | 升级到本版后，worker 会随结果上报真实身份 |
+
+##### 10.9 安全与合规
+
+- 只用于**你有权访问**的内容、个人留存；请勿二次分发或用于商业用途；
+- 凭证（`api_hash` / `bot_token` / session / worker_key）只在本机和你的 GAS 私有属性里，绝不进仓库；
+- worker key 独立于 webhook secret，所有 worker 端点（拉任务 / 拉 session / 回传结果 / 诊断）都校验 key；
+- 媒体文件只在 worker 本机下载、经 Bot API 发出，GAS 全程不接触文件内容。
+
+---
+
 #### ❓ 常见问题
 
 **Q：机器人完全没反应**

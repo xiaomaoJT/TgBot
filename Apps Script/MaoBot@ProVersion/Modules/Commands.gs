@@ -301,9 +301,13 @@ const COMMANDS = [
     examples: ["/mode", "/mode polling", "/mode webhook"],
     desc: "查看 / 切换接入模式（轮询 or Webhook）", handler: cmdMode },
   { cmd: "probe", alias: [], cat: "维护", level: "owner", menu: false, eph: true,
-    usage: "/probe <频道消息链接>；/probe mt <链接> 走本地 MTProto worker",
-    examples: ["/probe https://t.me/zukong_tv/34632", "/probe mt https://t.me/zukong_tv/34632"],
-    desc: "诊断频道链接：Bot API 复制 / 本地 MTProto 读取", handler: cmdProbe },
+    usage: "/probe <频道消息链接>；/probe mt <链接> [--send] 走本地 MTProto worker（--send 下载并回传）",
+    examples: [
+      "/probe https://t.me/zukong_tv/34632",
+      "/probe mt https://t.me/zukong_tv/34632",
+      "/probe mt https://t.me/zukong_tv/34632 --send",
+    ],
+    desc: "诊断频道链接：Bot API 复制 / 本地 MTProto 读取和下载回传", handler: cmdProbe },
   { cmd: "mtkey", alias: [], cat: "维护", level: "owner", menu: false, eph: true,
     usage: "/mtkey",
     examples: ["/mtkey"],
@@ -2116,12 +2120,17 @@ function mtprobeEnqueue(link, chatId, extra) {
   });
   if (q.length >= 20) return null; // 队列上限，防止被刷爆
   var id = String(Date.now()) + "-" + Math.floor(Math.random() * 100000);
+  var ex = extra && typeof extra === "object" ? extra : {};
   q.push({
     id: id,
     link: String(link || ""),
     chatId: String(chatId || ""),
     at: Date.now(),
-    extra: extra || {},
+    extra: ex,
+    // worker 从顶层读开关；这里同步写一份，避免 GAS 写 extra / worker 读顶层
+    // 的字段漂移导致「发了指令却只诊断不下载」
+    download: !!ex.download,
+    send: !!ex.send,
   });
   return mtprobeQueueWrite(q) ? id : null;
 }
@@ -2142,7 +2151,7 @@ function mtprobePull() {
   return task;
 }
 
-/** worker 回传结果 → 发回原聊天 */
+/** worker 回传结果 → 发回原聊天（identity/sent 由 worker 上报，文案据此区分诊断与下载回传） */
 function mtprobeDeliver(result) {
   var r = result || {};
   var chatId = String(r.chatId || "");
@@ -2151,12 +2160,16 @@ function mtprobeDeliver(result) {
   var body = lines.map(function (x) {
     return "<code>" + esc(String(x)) + "</code>";
   });
+  var identity = String(r.identity || "");
+  var sent = !!r.sent;
   var card = uiCard({
     status: "info",
-    title: "MTProto 诊断结果",
-    subtitle: "来自本地 worker（bot token + api_id/hash）",
+    title: sent ? "MTProto 下载回传" : "MTProto 诊断结果",
+    subtitle: "来自本地 worker" + (identity ? "（" + identity + "身份）" : ""),
     body: body,
-    footer: "如需把视频发到 Telegram 里保存，加 --send 参数重跑",
+    footer: sent
+      ? "媒体已作为新消息发到当前聊天，长按即可保存"
+      : "想下载并回传：/probe mt 空格加频道链接 空格加 --send",
   });
   tg("sendMessage", {
     chat_id: chatId,
@@ -2185,36 +2198,44 @@ function cmdMtKey(ctx, args) {
       "本机执行：",
       uiMono("python3 Tools/mtprobe.py --worker"),
       "",
-      "再私聊发 /probe mt 空格加频道链接即可触发。",
+      "诊断：私聊发 /probe mt 空格加频道链接。",
+      "下载回传：末尾再加 --send，媒体会发回当前聊天，长按即可保存。",
+      "想用用户账号身份先 /session set；改完 session 需重启 worker。",
     ],
     footer: "key 泄露等于别人能替你投递任务，别外发",
   });
 }
 
-/** /probe mt <链接>：下发 MTProto 诊断任务 */
+/** /probe mt <链接> [--send]：下发 MTProto 诊断 / 下载回传任务 */
 function cmdProbeMt(ctx, args) {
-  var p = probeParseLink(args);
+  var s = String(args || "").trim();
+  var wantSend = /(?:^|\s)--(?:send|save)\b/i.test(s);
+  var clean = s.replace(/(?:^|\s)--(?:send|save)\b/ig, " ").trim();
+  var p = probeParseLink(clean);
   if (!p) {
-    return uiUsage("/probe mt", "/probe mt <公开频道消息链接>", [
+    return uiUsage("/probe mt", "/probe mt <公开频道消息链接> [--send]", [
       "/probe mt https://t.me/zukong_tv/34632",
-      "/probe mt t.me/zukong_tv/34632",
+      "/probe mt https://t.me/zukong_tv/34632 --send",
     ]);
   }
   var link = "https://t.me/" + p.chat.replace(/^@/, "") + "/" + p.mid;
-  var id = mtprobeEnqueue(link, ctx.chatId, {});
+  var id = mtprobeEnqueue(link, ctx.chatId, wantSend ? { send: true } : {});
   if (!id) {
     return uiFail("MTProto 诊断", "任务队列已满或写入失败，请稍后再试。");
   }
   return uiCard({
     status: "info",
-    title: "MTProto 诊断已排队",
+    title: wantSend ? "MTProto 下载回传已排队" : "MTProto 诊断已排队",
     body: [
       uiKV("目标", probeCode(link)),
+      uiKV("动作", wantSend ? "下载媒体并发回当前聊天" : "仅诊断，不下载"),
       uiKV("任务号", probeCode(id)),
       "",
       "本地 worker 拉取后会把结果发回这里。",
       "如果一直没结果：确认 Tools/mtprobe.py --worker 已在你的 Mac 上运行。",
     ],
-    footer: "Bot API 诊断仍用 /probe（不带 mt）；MTProto 由本机执行",
+    footer: wantSend
+      ? "受保护内容下载后重传为新消息，Telegram 里长按即可保存"
+      : "加 --send 可下载并回传；Bot API 诊断仍用 /probe（不带 mt）",
   });
 }

@@ -293,6 +293,42 @@ richCard({
 
 ---
 
+##### 🔓 受保护内容 / MTProto 通道（Commands.gs + Tools/mtprobe.py）
+
+> 用途：频道/群组里标记「禁止保存」的视频，在**你本来就有权访问**的前提下，按消息链接下载并以新消息回传， Telegram 里长按即可保存。这是**个人留存**，不是破解：不绕过登录墙、不碰私有频道、不二次分发。
+
+**为什么 Bot API 不够**：`forwardMessage` 会被 `CHAT_FORWARDS_RESTRICTED` 硬拦；`copyMessage` 虽然能绕开转发来源，但复制出来的消息仍带 `has_protected_content`，长按还是不能存。而且两者都要求 **bot 是该频道成员** —— 频道不是你管的，这条路就断了。
+
+**三条路径，按前提选**：
+
+| 路径 | 入口 | 前提 | 结果 |
+|:-----|:-----|:-----|:-----|
+| Bot API 诊断 | `/probe <链接>` | bot 已在源频道且有查看权限 | 实测能否转发/复制、是否带保护标记 |
+| MTProto 诊断 | `/probe mt <链接>` | 本机 worker 在跑 | 按链接读消息、看媒体，不下载不落地 |
+| MTProto 下载回传（完整闭环） | `/probe mt <链接> --send` | 本机 worker 在跑 | 下载媒体 → 新消息发回原聊天 → 长按保存 |
+
+**闭环怎么走通**：GAS 环境跑不了 MTProto（需要 TCP/WS 长连接 + AES-256/RSA，GAS 只有 HTTPS 短请求），所以真正的读取/下载放在**你自己的 Mac**：
+
+```text
+Telegram 发 /probe mt 链接 --send
+  → GAS 投任务进 ScriptProperties 队列（20 条上限 / 5 分钟过期 / 拉走即删）
+  → 本地 python3 Tools/mtprobe.py --worker 轮询拉取
+  → Pyrogram 按消息 ID 读取并下载媒体
+  → 用 bot token 走 Bot API sendDocument 发回原聊天（全新消息，不带保护标记）
+  → GAS 把 worker 回传的诊断文本发回同一聊天
+```
+
+**身份二选一**：
+
+- **bot token**（`api_id` / `api_hash` / `bot_token`）：零交互，但能否读未加入的公开频道历史取决于 Telegram 服务端行为，需实测；
+- **用户账号 session**（推荐）：`python3 Tools/mtprobe.py --login` 本地交互式登录 → 私聊 `/session set <session串>` 存进 GAS 私有属性 → worker 启动时自动加载。读公开频道确定可行。session 只做 ROT13 轻混淆（**不是加密**，靠存储权限兜底），`show` 只露尾部 8 位，改完需**重启 worker** 才换身份。
+
+**安全边界**：worker key 与 webhook secret 分离，错误 key 一律拒绝；媒体文件只在 worker 本机流转，GAS 全程不接触；超过 Bot API 单文件 50MB 上限时自动落盘并提示，不会静默失败。只读排障端点 `doGet?op=diag&key=...` 可查 webhook 状态与错误日志尾部。
+
+> 新手直接看 **COURSE.md 第十课**：从申请 `api_id` 到发出第一条 `--send` 的完整步骤。
+
+---
+
 ##### 🔗 Web 应用地址与 `/dev` 陷阱（Deploy.gs）
 
 **这一步不需要你填任何东西** —— 部署完 Web 应用后，`onBotInit()` / `setupWebhook()` 会自动把地址绑给 Telegram。

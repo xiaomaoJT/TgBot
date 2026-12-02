@@ -27,9 +27,14 @@ MTProto 频道诊断探针 —— bot token + api_id/api_hash 版本
   python3 Tools/mtprobe.py https://t.me/zukong_tv/34632 --download
 
   # 把完整视频作为新消息发回自己的「收藏夹」(Saved Messages)， Telegram 里直接可存
+  # 注意：bot token 身份会发到 bot 自己的收藏夹（你看不到），需用户账号 session
   python3 Tools/mtprobe.py https://t.me/zukong_tv/34632 --send
 
   # 轮询 GAS 任务队列（配合 /probe mt 指令）
+  python3 Tools/mtprobe.py --worker
+
+  # 端到端闭环（推荐）：Telegram 私聊发 /probe mt 链接 --send，
+  # worker 下载后把媒体作为新消息发回原聊天，长按即可保存
   python3 Tools/mtprobe.py --worker
 
   # 引导生成「用户账号 session」（配合 /session 指令，非必需）
@@ -131,10 +136,19 @@ def make_client(cfg, name="mtprobe", string_session=None):
     return Client(name, **kwargs)
 
 
-async def probe(client, chat, mid, download=False, send=False):
-    """核心诊断：读消息 → 看媒体 → 试下载 → 可选落盘/重发。"""
+async def probe(client, chat, mid, download=False, send=False,
+                send_chat_id=None, bot_token=None, identity="bot token", meta=None):
+    """核心诊断：读消息 → 看媒体 → 试下载 → 可选落盘/回传。
+
+    send_chat_id + bot_token 同时给出时，下载完成后走 Bot API sendDocument
+    把媒体作为「无保护的新消息」发回原聊天 —— 这才是从 Telegram 指令触发的
+    完整闭环（诊断文本 → 下载 → 用户长按保存），不受 bot 是否加入源频道影响。
+    meta 用于把 sent 状态回传 GAS，结果卡片据此区分「诊断」和「下载回传」。
+    """
+    if meta is None:
+        meta = {}
     out = []
-    out.append("=== MTProto 诊断（bot token + api_id/hash）===")
+    out.append("=== MTProto 诊断（%s）===" % identity)
     out.append("目标：%s / #%d" % (chat, mid))
 
     # ① 按消息 ID 读历史消息 —— 这是 Bot API 完全做不到的一步
@@ -142,12 +156,12 @@ async def probe(client, chat, mid, download=False, send=False):
         msg = await client.get_messages(chat, mid)
     except Exception as e:
         out.append("❌ get_messages 失败：%s" % short(e))
-        out.append("   可能原因：频道是私有/需加入，或 bot 账号被限制读该频道。")
+        out.append("   可能原因：频道是私有/需加入，或当前身份被限制读该频道。")
         return out
 
     if not msg or getattr(msg, "empty", False):
         out.append("❌ 消息为空（读不到）。")
-        out.append("   公开频道按理应能读到；若确认链接无误，多半是 MTProto 下 bot 身份受限。")
+        out.append("   公开频道按理应能读到；若确认链接无误，可试试用户账号 session。")
         return out
 
     out.append("✅ get_messages 成功：消息 #%s" % msg.id)
@@ -187,18 +201,39 @@ async def probe(client, chat, mid, download=False, send=False):
         out.append("❌ download_media 失败：%s" % short(e))
         return out
 
-    # ③ 可选：落盘
-    if download:
+    # Bot API 通过 bot 上传的单文件上限是 50MB；超过时只能落盘，不能回传聊天
+    too_big = got > 50 * 1024 * 1024
+
+    # ③ 落盘：显式 --download，或回传超限时的兜底
+    if download or (send_chat_id and too_big):
         try:
             safe = re.sub(r"[^A-Za-z0-9._-]", "_", fname)[:120] or "media"
             dest = Path.cwd() / safe
             dest.write_bytes(path.getbuffer())
             out.append("💾 已保存：%s" % dest)
+            if send_chat_id and too_big:
+                out.append("ℹ️ 超过 Bot API 单文件 50MB 上限，无法发回聊天；文件已在 worker 本机。")
+                meta["sent"] = False
         except Exception as e:
             out.append("❌ 落盘失败：%s" % short(e))
 
-    # ④ 可选：作为新消息发回收藏夹 —— 不带源频道保护标记，Telegram 里可直接存
-    if send:
+    # ④ 回传：优先发回原聊天（--send 任务），否则发到收藏夹（本地手动 --send）
+    if send_chat_id and bot_token and not too_big:
+        try:
+            ok = send_via_bot_api(
+                bot_token, send_chat_id, path.getbuffer(), fname,
+                "MTProto 重传：%s/#%d" % (chat, mid),
+            )
+            meta["sent"] = bool(ok)
+            out.append("📤 已发回原聊天，Telegram 里长按即可保存。" if ok
+                       else "❌ Bot API 回传失败，详见 worker 控制台。")
+        except Exception as e:
+            meta["sent"] = False
+            out.append("❌ Bot API 回传失败：%s" % short(e))
+    elif send and not send_chat_id:
+        if identity == "bot token":
+            out.append("⚠️ 当前是 bot token 身份，--send 发到的是 bot 自己的收藏夹（你看不到）。")
+            out.append("   想发到你的收藏夹请用用户账号 session；或用 /probe mt 链接 --send 回传聊天。")
         try:
             await client.send_document(
                 "me",
@@ -206,11 +241,50 @@ async def probe(client, chat, mid, download=False, send=False):
                 file_name=fname,
                 caption="MTProto 重传：%s/#%d" % (chat, mid),
             )
-            out.append("📤 已发到你的收藏夹（Saved Messages），去 Telegram 里长按即可保存。")
+            out.append("📤 已发到收藏夹（Saved Messages），去 Telegram 里长按即可保存。")
+            meta["sent"] = True
         except Exception as e:
             out.append("❌ 发回收藏夹失败：%s" % short(e))
 
     return out
+
+
+def send_via_bot_api(token, chat_id, data, filename, caption=""):
+    """用 bot token 把媒体发回指定聊天（multipart/form-data，仅标准库）。
+
+    媒体内容来自 worker 本机下载，GAS 全程不接触文件；发出去的是全新消息，
+    不带源频道的 has_protected_content 标记，Telegram 里长按即可保存。
+    """
+    import io
+    import uuid
+    import urllib.request
+
+    boundary = "----MaoBot" + uuid.uuid4().hex
+    buf = io.BytesIO()
+    safe = re.sub(r"[^A-Za-z0-9._-]", "_", str(filename or "media"))[:120] or "media"
+
+    def add_field(name, value):
+        chunk = ("--%s\r\nContent-Disposition: form-data; name=\"%s\"\r\n\r\n%s\r\n"
+                 % (boundary, name, value))
+        buf.write(chunk.encode("utf-8"))
+
+    add_field("chat_id", str(chat_id))
+    if caption:
+        add_field("caption", caption)
+    buf.write(("--%s\r\nContent-Disposition: form-data; name=\"document\"; "
+               "filename=\"%s\"\r\nContent-Type: application/octet-stream\r\n\r\n"
+               % (boundary, safe)).encode("utf-8"))
+    buf.write(data)
+    buf.write(("\r\n--%s--\r\n" % boundary).encode("utf-8"))
+
+    req = urllib.request.Request(
+        "https://api.telegram.org/bot%s/sendDocument" % token,
+        data=buf.getvalue(),
+        headers={"Content-Type": "multipart/form-data; boundary=%s" % boundary},
+    )
+    with urllib.request.urlopen(req, timeout=120) as r:
+        res = json.loads(r.read().decode("utf-8", "replace"))
+    return bool(res.get("ok"))
 
 
 def short(e):
@@ -299,8 +373,9 @@ async def do_worker(cfg, once=False):
         print("[worker] 拉 session 失败，回退 bot token：%s" % short(e))
 
     client = make_client(cfg, "mtworker", string_session=session_str or None)
-    print("[worker] 启动（%s），等待任务（Ctrl+C 停止）…" %
-          ("用户账号" if session_str else "bot token"))
+    identity = "用户账号" if session_str else "bot token"
+    print("[worker] 启动（%s），等待任务（Ctrl+C 停止）…" % identity)
+    print("[worker] 改了 /session set 之后需要重启本进程才会换身份。")
     async with client:
         while True:
             try:
@@ -319,21 +394,33 @@ async def do_worker(cfg, once=False):
             t = task["task"]
             tid = t.get("id")
             raw = t.get("link", "")
-            print("[worker] 接单 %s：%s" % (tid, raw))
+            # GAS 同时写 extra 子对象和顶层字段；这里兼容两种读法，
+            # 避免「GAS 写 extra、worker 读顶层」造成 --send 永远不生效
+            ex = t.get("extra") or {}
+            want_download = bool(ex.get("download") or t.get("download"))
+            want_send = bool(ex.get("send") or t.get("send"))
+            print("[worker] 接单 %s：%s（%s）" % (tid, raw, "下载回传" if want_send else "诊断"))
             p = parse_link(raw)
+            meta = {}
             if not p:
                 lines = ["❌ 链接解析失败：" + raw]
             else:
                 lines = await probe(
                     client, p[0], p[1],
-                    download=bool(t.get("download")),
-                    send=bool(t.get("send")),
+                    download=want_download,
+                    send=want_send,
+                    send_chat_id=(t.get("chatId") if want_send else None),
+                    bot_token=cfg["bot_token"],
+                    identity=identity,
+                    meta=meta,
                 )
             try:
                 http_json(result_url, {
                     "id": tid,
                     "chatId": t.get("chatId"),
                     "lines": lines,
+                    "identity": identity,
+                    "sent": bool(meta.get("sent")),
                 })
                 print("[worker] 已回传结果 %s" % tid)
             except Exception as e:
