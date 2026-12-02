@@ -301,9 +301,17 @@ const COMMANDS = [
     examples: ["/mode", "/mode polling", "/mode webhook"],
     desc: "查看 / 切换接入模式（轮询 or Webhook）", handler: cmdMode },
   { cmd: "probe", alias: [], cat: "维护", level: "owner", menu: false, eph: true,
-    usage: "/probe <频道消息链接>",
-    examples: ["/probe https://t.me/zukong_tv/34632", "/probe t.me/zukong_tv/34632"],
-    desc: "诊断频道链接：能否复制、是否受保护", handler: cmdProbe },
+    usage: "/probe <频道消息链接>；/probe mt <链接> 走本地 MTProto worker",
+    examples: ["/probe https://t.me/zukong_tv/34632", "/probe mt https://t.me/zukong_tv/34632"],
+    desc: "诊断频道链接：Bot API 复制 / 本地 MTProto 读取", handler: cmdProbe },
+  { cmd: "mtkey", alias: [], cat: "维护", level: "owner", menu: false, eph: true,
+    usage: "/mtkey",
+    examples: ["/mtkey"],
+    desc: "取本地 MTProto worker 的连接配置（仅主人）", handler: cmdMtKey },
+  { cmd: "session", alias: [], cat: "维护", level: "owner", menu: false, eph: true,
+    usage: "/session set|show|clear",
+    examples: ["/session show", "/session clear"],
+    desc: "管理本地 MTProto worker 用的用户账号 session（仅主人）", handler: cmdSession },
 ];
 
 /** 指令查找索引（含别名） */
@@ -1855,6 +1863,11 @@ function probeParseLink(raw) {
 
 /** 只做诊断：复制消息到当前聊天，并读取保护标记，不写任何业务数据 */
 function cmdProbe(ctx, args) {
+  // `/probe mt <链接>`：走本地 MTProto worker；原 `/probe <链接>` 保持 Bot API 诊断
+  var s0 = String(args || "").trim();
+  if (/^mt\b/i.test(s0)) {
+    return cmdProbeMt(ctx, s0.replace(/^mt\s*/i, ""));
+  }
   var p = probeParseLink(args);
   if (!p) {
     return uiUsage("/probe", "/probe <公开频道消息链接>", [
@@ -1971,4 +1984,237 @@ function cmdProbe(ctx, args) {
 /** 诊断卡片里的等宽代码片段（避免把用户链接拼进 HTML） */
 function probeCode(s) {
   return uiMono(s);
+}
+
+/* ----------------------------------------------------------------------------
+ * 十一、用户账号 session 管理（/session，仅主人）
+ *
+ * 「引导登录」的真实分工：
+ *   ① 本地：python3 Tools/mtprobe.py --login → 交互式输手机号/验证码 → 产出 session 串；
+ *   ② 主人私聊发 /session set <串> → GAS 存进 ScriptProperties（服务端私有，不进仓库）；
+ *   ③ worker --worker 自动从 GAS 拉到 session，用「用户账号」身份跑 MTProto。
+ * 这样不需公网服务器、不需把账号交给任何第三方，session 全程只在你的 GAS + 你的 Mac。
+ * --------------------------------------------------------------------------*/
+
+var MT_SESSION_PROP = "mb_mt_session";
+
+/** 轻量混淆：防止 session 明文出现在属性面板/GAS 日志里（非强加密，靠存储权限兜底） */
+function mtSessionObf(s, decode) {
+  var out = "";
+  for (var i = 0; i < String(s || "").length; i++) {
+    var c = String(s)[i];
+    if (c >= "A" && c <= "Z") out += String.fromCharCode(((c.charCodeAt(0) - 65 + 13) % 26) + 65);
+    else if (c >= "a" && c <= "z") out += String.fromCharCode(((c.charCodeAt(0) - 97 + 13) % 26) + 97);
+    else out += c;
+  }
+  return out;
+}
+
+function mtSessionGet() {
+  try {
+    var raw = PropertiesService.getScriptProperties().getProperty(MT_SESSION_PROP);
+    return raw ? mtSessionObf(raw, true) : "";
+  } catch (e) {
+    return "";
+  }
+}
+
+function mtSessionSet(val) {
+  PropertiesService.getScriptProperties().setProperty(
+    MT_SESSION_PROP, mtSessionObf(String(val || ""), false)
+  );
+}
+
+function cmdSession(ctx, args) {
+  var s = String(args || "").trim();
+  var op = s.split(/\s+/)[0].toLowerCase();
+  var rest = s.replace(/^\S+\s*/, "").trim();
+
+  if (op === "set" && rest) {
+    mtSessionSet(rest);
+    return uiOK("用户账号 session 已保存", [
+      "长度 " + rest.length + " 字符，已存进 GAS 私有属性（ROT13 落盘）。",
+      "worker 下次拉取会自动使用用户账号身份。",
+    ], "别把 session 串发到群里；此消息为临时消息");
+  }
+  if (op === "show") {
+    var cur = mtSessionGet();
+    if (!cur) return uiWarn("用户账号 session", "尚未保存。先在 Mac 跑 python3 Tools/mtprobe.py --login 生成。");
+    return uiOK("用户账号 session", [
+      uiKV("状态", "已保存"),
+      uiKV("长度", cur.length + " 字符"),
+      uiKVRaw("尾部", uiMono("••••" + cur.slice(-8))),
+    ]);
+  }
+  if (op === "clear") {
+    PropertiesService.getScriptProperties().deleteProperty(MT_SESSION_PROP);
+    return uiOK("用户账号 session 已清除", "worker 将回退到 bot token 身份。");
+  }
+  return uiUsage("/session", "/session set <session串> | show | clear", [
+    "/session show",
+    "/session clear",
+  ]);
+}
+
+/* ----------------------------------------------------------------------------
+ * 十、MTProto 任务桥接（/probe mt）
+ *
+ * 背景：GAS 跑不了 MTProto（长连接 + AES/RSA），所以真正的读取/下载放在
+ *       本地 Python worker（Tools/mtprobe.py）。GAS 只做两件事：
+ *         ① /probe mt 把任务写进 ScriptProperties 队列；
+ *         ② doGet 暴露受密钥保护的拉取/回传端点，结果由 GAS 发回 Telegram。
+ *        worker 每次拉走即删（一次性任务），任务 5 分钟过期，避免堆积。
+ * --------------------------------------------------------------------------*/
+
+var MTPROBE_QUEUE_PROP = "mb_mtprobe_queue";
+var MTPROBE_KEY_PROP = "mb_mtprobe_key";
+var MTPROBE_TTL_MS = 5 * 60 * 1000;
+
+/** worker 密钥：随机生成一次，之后固定；只存脚本属性，不进代码/仓库 */
+function mtprobeKey() {
+  var props = PropertiesService.getScriptProperties();
+  var saved = props.getProperty(MTPROBE_KEY_PROP);
+  if (saved) return String(saved);
+  var seed = String(BOTID || "bot") + "|" + Date.now() + "|" + Math.random();
+  var h = 0x811c9dc5;
+  for (var i = 0; i < seed.length; i++) h = (h ^ seed.charCodeAt(i)) * 16777619 >>> 0;
+  var out = "";
+  for (var j = 0; j < 6; j++) {
+    h = (h * 1103515245 + 12345) >>> 0;
+    out += ("00000000" + h.toString(36)).slice(-8);
+  }
+  props.setProperty(MTPROBE_KEY_PROP, out);
+  return out;
+}
+
+/** 队列读写： stores 为 [{id, link, chatId, at, extra}] */
+function mtprobeQueueRead() {
+  try {
+    var raw = PropertiesService.getScriptProperties().getProperty(MTPROBE_QUEUE_PROP);
+    var arr = raw ? JSON.parse(raw) : [];
+    return Array.isArray(arr) ? arr : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function mtprobeQueueWrite(arr) {
+  try {
+    PropertiesService.getScriptProperties().setProperty(
+      MTPROBE_QUEUE_PROP, JSON.stringify(arr || [])
+    );
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+/** 投任务：返回任务 id；失败返回 null */
+function mtprobeEnqueue(link, chatId, extra) {
+  var q = mtprobeQueueRead().filter(function (t) {
+    return Date.now() - Number(t.at || 0) < MTPROBE_TTL_MS;
+  });
+  if (q.length >= 20) return null; // 队列上限，防止被刷爆
+  var id = String(Date.now()) + "-" + Math.floor(Math.random() * 100000);
+  q.push({
+    id: id,
+    link: String(link || ""),
+    chatId: String(chatId || ""),
+    at: Date.now(),
+    extra: extra || {},
+  });
+  return mtprobeQueueWrite(q) ? id : null;
+}
+
+/** worker 拉任务：一次取一条，取走即删 */
+function mtprobePull() {
+  var q = mtprobeQueueRead();
+  var now = Date.now();
+  var fresh = q.filter(function (t) {
+    return now - Number(t.at || 0) < MTPROBE_TTL_MS;
+  });
+  if (!fresh.length) {
+    mtprobeQueueWrite([]);
+    return null;
+  }
+  var task = fresh.shift();
+  mtprobeQueueWrite(fresh);
+  return task;
+}
+
+/** worker 回传结果 → 发回原聊天 */
+function mtprobeDeliver(result) {
+  var r = result || {};
+  var chatId = String(r.chatId || "");
+  if (!chatId) return false;
+  var lines = Array.isArray(r.lines) ? r.lines : [String(r.lines || "")];
+  var body = lines.map(function (x) {
+    return "<code>" + esc(String(x)) + "</code>";
+  });
+  var card = uiCard({
+    status: "info",
+    title: "MTProto 诊断结果",
+    subtitle: "来自本地 worker（bot token + api_id/hash）",
+    body: body,
+    footer: "如需把视频发到 Telegram 里保存，加 --send 参数重跑",
+  });
+  tg("sendMessage", {
+    chat_id: chatId,
+    text: card,
+    parse_mode: "HTML",
+    disable_web_page_preview: true,
+  });
+  return true;
+}
+
+/** /mtkey：给主人看 worker 连接配置（私密，不进仓库） */
+function cmdMtKey(ctx, args) {
+  var url = cfg("deploy.webappUrl", "") || "";
+  if (!url) {
+    return uiFail("MTProto worker 配置", "线上未配置 Web App 地址（deploy.webappUrl），无法生成配置。");
+  }
+  var key = mtprobeKey();
+  return uiCard({
+    status: "info",
+    title: "MTProto worker 配置",
+    subtitle: "填进 Tools/mtprobe.local.json，仅本机保存",
+    body: [
+      uiKV("webapp_url", probeCode(url)),
+      uiKV("worker_key", probeCode(key)),
+      "",
+      "本机执行：",
+      uiMono("python3 Tools/mtprobe.py --worker"),
+      "",
+      "再私聊发 /probe mt <链接> 即可触发。",
+    ],
+    footer: "key 泄露等于别人能替你投递任务，别外发",
+  });
+}
+
+/** /probe mt <链接>：下发 MTProto 诊断任务 */
+function cmdProbeMt(ctx, args) {
+  var p = probeParseLink(args);
+  if (!p) {
+    return uiUsage("/probe mt", "/probe mt <公开频道消息链接>", [
+      "/probe mt https://t.me/zukong_tv/34632",
+      "/probe mt t.me/zukong_tv/34632",
+    ]);
+  }
+  var link = "https://t.me/" + p.chat.replace(/^@/, "") + "/" + p.mid;
+  var id = mtprobeEnqueue(link, ctx.chatId, {});
+  if (!id) {
+    return uiFail("MTProto 诊断", "任务队列已满或写入失败，请稍后再试。");
+  }
+  return uiCard({
+    status: "info",
+    title: "MTProto 诊断已排队",
+    body: [
+      uiKV("目标", probeCode(link)),
+      uiKV("任务号", probeCode(id)),
+      "",
+      "本地 worker 拉取后会把结果发回这里。",
+      "如果一直没结果：确认 Tools/mtprobe.py --worker 已在你的 Mac 上运行。",
+    ],
+    footer: "Bot API 诊断仍用 /probe（不带 mt）；MTProto 由本机执行",
+  });
 }

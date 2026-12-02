@@ -1,0 +1,7 @@
+{
+  "api_id": 123456,
+  "api_hash": "在 https://my.telegram.org/apps 申请的 api_hash",
+  "bot_token": "从 @BotFather 拿的 bot token",
+  "webapp_url": "私聊发 /mtkey 获取",
+  "worker_key": "私聊发 /mtkey 获取"
+}

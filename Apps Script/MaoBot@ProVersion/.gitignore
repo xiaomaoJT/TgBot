@@ -23,3 +23,10 @@ Modules/Secrets.gs
 
 # 元数据产生的 manifest 是构建产物，但为了让 /push 能取到，
 # 这里**不忽略** deploy/manifest.json
+
+# 本地 MTProto worker 凭证（api_hash / bot_token / session）
+Tools/mtprobe.local.json
+
+# Python 编译缓存
+__pycache__/
+*.pyc

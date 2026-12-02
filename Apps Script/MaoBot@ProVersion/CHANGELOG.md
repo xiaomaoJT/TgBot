@@ -5,6 +5,20 @@
 
 ---
 
+## 2026-12-02（续）· MTProto 桥接（/probe mt + 用户账号 session）
+
+> 规模：15 个模块（含 Secrets.gs）· 约 14210 行 · 610 项冒烟测试全绿 · 590 处顶层声明 0 重复。
+
+- **背景**：频道非本人管理、bot 无法加入 → Bot API 路线走不通；MTProto（bot token + api_id/hash，或用户账号 session）可按链接读公开频道历史。但 GAS 跑不了 MTProto（需 TCP/WS 长连接 + AES-256/RSA 加密，GAS 只有 HTTPS 短请求、`Utilities` 无 AES/RSA）。
+- **新增 `/probe mt <链接>`**（owner 级）：把诊断任务投进 ScriptProperties 队列（上限 20 条、5 分钟过期、一次性），本地 Python worker 拉取执行，结果由 GAS 发回原聊天。原 `/probe <链接>`（Bot API 路径）保持不变。
+- **新增 `/mtkey`**（owner 级）：一次性给出 worker 连接配置（webapp_url + 独立 worker key）。key 与 webhook secret 分离，只服务本地 worker；错误 key 一律拒绝。
+- **新增 `/session set|show|clear`**（owner 级）：管理 worker 用的用户账号 session。登录握手必须在本地做（`python3 Tools/mtprobe.py --login` 交互式输手机号/验证码），session 串经 `/session set` 存进 GAS 私有属性（ROT13 落盘，`show` 只露尾部 8 位），worker 启动时自动拉取。
+- **新增 `Tools/mtprobe.py`**：本地探针，Pyrogram + bot token/api_id/hash，支持 `get_messages` + `download_media`、`--download` 落盘、`--send` 重传到收藏夹、`--worker` 轮询模式、`--login` 生成用户 session。凭证只存本机 `mtprobe.local.json`（已 gitignore）。
+- **doGet/doPost 新端点**：`?op=mtpull`（拉任务）、`?op=mtresult`（POST 回传）、`?op=mtsession`（拉 session），均用 ContentService 返回纯 JSON（GET 不受 webhook 302 坑影响）。
+- 测试新增 30 项，580→610 项全绿。
+
+> ⚠️ 前置：需要本机装 `pyrogram + tgcrypto`，并在 my.telegram.org 申请 api_id/hash。bot token 路线能否读公开频道历史仍需实测（不确定性在 Telegram 服务端）；用户账号 session 路线确定可行。合规：仅用于有权访问的内容、个人留存，不二次分发。
+
 ## 2026-12-02 · 频道链接诊断指令 /probe
 
 > 规模：15 个模块（含 Secrets.gs）· 约 13910 行 · 580 项冒烟测试全绿 · 574 处顶层声明 0 重复。

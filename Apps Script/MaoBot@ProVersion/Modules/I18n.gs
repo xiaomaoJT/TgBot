@@ -192,7 +192,9 @@ var I18N_CMD_EN = {
   poll:      { desc: "Start a native Telegram poll / quiz", usage: "/poll <question> | <A> | <B> [--quiz n] [--public] [--members]" },
   topic:     { desc: "Forum topics: create / close / reopen / delete", usage: "/topic new <name> | /topic close|reopen|del [threadID]" },
   apicheck:  { desc: "Health-check all external APIs & Bot API capabilities (probed from GAS servers)" },
-  probe:     { desc: "Probe a channel post link: copyable and protected?", usage: "/probe <channel post link>" },
+  probe:     { desc: "Probe a channel post link via Bot API or local MTProto worker", usage: "/probe <link> | /probe mt <link>" },
+  mtkey:     { desc: "Show local MTProto worker connection config (owner only)" },
+  session:   { desc: "Manage the user-account session used by local MTProto worker (owner only)", usage: "/session set|show|clear" },
 };
 
 /** 取某指令的英文描述（回落中文原表） */

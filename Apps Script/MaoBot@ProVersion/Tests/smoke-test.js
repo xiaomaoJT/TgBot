@@ -2235,6 +2235,101 @@ resetCalls();
 post(mkUpdate("/probe https://t.me/zukong_tv/34632", { chatType: "private", fromId: 888888 }));
 ok(callsOf("copyMessage").length === 0, "★ 非主人发 /probe 被拒绝");
 
+/* ------------------------------------------------------------
+ * ㉞ MTProto 任务桥接（/probe mt + worker 端点）
+ * ---------------------------------------------------------- */
+section("㉞ MTProto 任务桥接");
+
+ok(!!findCommand("mtkey"), "★ /mtkey 已注册且为 owner 级");
+ok(findCommand("mtkey").level === "owner", "★ /mtkey 仅主人可用");
+const probeDefNow = findCommand("probe");
+ok(probeDefNow.usage.indexOf("/probe mt") !== -1, "★ /probe 说明里带 mt 子命令");
+
+/* 入队：/probe mt 转发 */
+PropertiesService.getScriptProperties().deleteProperty(MTPROBE_QUEUE_PROP);
+resetCalls();
+const mtCtx = { chatId: "777777", userId: "777777", isGroup: false, isKing: true };
+const mtCard = cmdProbe(mtCtx, "mt https://t.me/zukong_tv/34632");
+ok(typeof mtCard === "string" && mtCard.indexOf("MTProto 诊断已排队") !== -1,
+  "★ /probe mt 转发到 MTProto 入队");
+ok(callsOf("copyMessage").length === 0, "★ /probe mt 不走 Bot API 的 copyMessage");
+let queued = mtprobeQueueRead();
+ok(queued.length === 1, "★ 队列里正好一条任务");
+ok(queued[0].link === "https://t.me/zukong_tv/34632" && queued[0].chatId === "777777",
+  "★ 任务保存了链接和回传聊天");
+
+/* 非法链接不入队 */
+const mtBad = cmdProbe(mtCtx, "mt 不是链接");
+ok(typeof mtBad === "string" && mtBad.indexOf("/probe mt") !== -1,
+  "★ /probe mt 非法链接给用法提示");
+ok(mtprobeQueueRead().length === 1, "★ 非法链接不入队");
+
+/* doGet 鉴权 + 拉取 */
+const keyNow = mtprobeKey();
+const pullNoKey = doGet({ parameter: { op: "mtpull", key: "wrong-key" } });
+ok(pullNoKey.getContent().indexOf("forbidden") !== -1, "★ 错误 key 拉任务被拒");
+const pullOk = doGet({ parameter: { op: "mtpull", key: keyNow } });
+const pullJson = JSON.parse(pullOk.getContent());
+ok(pullJson.ok === true && !!pullJson.task, "★ 正确 key 拉到任务");
+ok(pullJson.task.id === queued[0].id, "★ 拉到的是刚入队那条");
+ok(mtprobeQueueRead().length === 0, "★ 拉走即从队列删除（一次性）");
+const pullEmpty = JSON.parse(doGet({ parameter: { op: "mtpull", key: keyNow } }).getContent());
+ok(pullEmpty.ok === true && pullEmpty.task === null, "★ 空队列返回 null");
+
+/* doPost 回传结果 → 发 Telegram */
+resetCalls();
+const resultBody = JSON.stringify({
+  id: queued[0].id,
+  chatId: "777777",
+  lines: ["✅ get_messages 成功", "✅ download_media 成功"],
+});
+const postNoKey = doPost({
+  parameter: { op: "mtresult", key: "wrong" },
+  postData: { contents: resultBody },
+});
+ok(postNoKey.getContent().indexOf("forbidden") !== -1, "★ 错误 key 回传被拒");
+resetCalls();
+const postOk = doPost({
+  parameter: { op: "mtresult", key: keyNow },
+  postData: { contents: resultBody },
+});
+ok(JSON.parse(postOk.getContent()).ok === true, "★ 正确 key 回传成功");
+ok(callsOf("sendMessage").length === 1, "★ 结果发回 Telegram 一次");
+ok(callsOf("sendMessage")[0].body.chat_id === "777777", "★ 发回原聊天");
+ok(callsOf("sendMessage")[0].body.text.indexOf("get_messages 成功") !== -1,
+  "★ 结果内容包含 worker 诊断文本");
+
+/* 用户账号 session 管理 */
+ok(!!findCommand("session"), "★ /session 已注册且为 owner 级");
+ok(findCommand("session").level === "owner", "★ /session 仅主人可用");
+PropertiesService.getScriptProperties().deleteProperty(MT_SESSION_PROP);
+const sessEmpty = cmdSession(mtCtx, "show");
+ok(sessEmpty.indexOf("尚未保存") !== -1, "★ 无 session 时提示未保存");
+const fakeSession = "1//0gAbCdEfGhIjKlMnOpQrStUvWxYz123456789";
+const sessSet = cmdSession(mtCtx, "set " + fakeSession);
+ok(sessSet.indexOf("已保存") !== -1, "★ /session set 保存成功");
+ok(mtSessionGet() === fakeSession, "★ session 读回一致（ROT13 可逆）");
+ok(PropertiesService.getScriptProperties().getProperty(MT_SESSION_PROP).indexOf(fakeSession) === -1,
+  "★ 属性里不是明文（ROT13 落盘）");
+const sessShow = cmdSession(mtCtx, "show");
+ok(sessShow.indexOf("已保存") !== -1 && sessShow.indexOf("23456789") !== -1,
+  "★ /session show 只露尾部 8 位");
+const sessGet = JSON.parse(doGet({ parameter: { op: "mtsession", key: keyNow } }).getContent());
+ok(sessGet.ok === true && sessGet.session === fakeSession,
+  "★ worker 端点能拉到 session 明文");
+const sessNoKey = JSON.parse(doGet({ parameter: { op: "mtsession", key: "wrong" } }).getContent());
+ok(sessNoKey.ok === false, "★ 错误 key 拉 session 被拒");
+const sessClear = cmdSession(mtCtx, "clear");
+ok(sessClear.indexOf("已清除") !== -1 && mtSessionGet() === "",
+  "★ /session clear 清除成功");
+
+/* 队列上限：20 */
+PropertiesService.getScriptProperties().setProperty(MTPROBE_QUEUE_PROP, "[]");
+for (let i = 0; i < 20; i++) mtprobeEnqueue("https://t.me/c/" + i, "777777", {});
+ok(mtprobeEnqueue("https://t.me/c/overflow", "777777", {}) === null,
+  "★ 队列满 20 条后拒绝新任务");
+PropertiesService.getScriptProperties().deleteProperty(MTPROBE_QUEUE_PROP);
+
 /* ============================================================ */
 console.log("\n" + "=".repeat(46));
 console.log("通过 " + PASS + " 项，失败 " + FAIL + " 项");

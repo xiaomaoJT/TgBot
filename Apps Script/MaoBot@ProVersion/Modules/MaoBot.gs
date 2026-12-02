@@ -48,6 +48,26 @@ function doPost(e) {
       return htmlOk("no payload");
     }
 
+    // ── MTProto worker 回传结果（自己带 key，不走 Telegram 的 secret token）──
+    var q0 = (e && e.parameter) || {};
+    if (q0.op === "mtresult") {
+      function mtPostJson(o) {
+        return ContentService.createTextOutput(JSON.stringify(o))
+          .setMimeType(ContentService.MimeType.JSON);
+      }
+      if (String(q0.key || "") !== mtprobeKey()) {
+        return mtPostJson({ ok: false, error: "forbidden" });
+      }
+      var result = null;
+      try {
+        result = JSON.parse(e.postData.contents);
+      } catch (err) {
+        return mtPostJson({ ok: false, error: "bad json" });
+      }
+      var delivered = mtprobeDeliver(result);
+      return mtPostJson({ ok: !!delivered });
+    }
+
     // ⭐ 来源校验：appsscript.json 的 Web App 是 ANYONE_ANONYMOUS，
     //    不校验的话任何人都能 POST 一个伪造的 owner 消息来提权。
     //    返回 200 只是为了别让 Telegram 无休止重推，内容一律不处理。
@@ -181,6 +201,38 @@ function htmlOk(text) {
  * 所以它只做一件事：把当前接入状态原样吐出来，打开 /exec 就能自检。
  */
 function doGet(e) {
+  // ── MTProto worker 桥接端点（/probe mt）──────────────────────────────
+  // 密钥与 webhook secret 分开，只服务本地 worker；无 key 一律不处理。
+  // 返回 JSON 文本，Python 侧按文本解析，不用改 ContentService。
+  var q = (e && e.parameter) || {};
+  if (q.op === "mtsession") {
+    function mtSessJson(o) {
+      return ContentService.createTextOutput(JSON.stringify(o))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+    if (String(q.key || "") !== mtprobeKey()) {
+      return mtSessJson({ ok: false, error: "forbidden" });
+    }
+    return mtSessJson({ ok: true, session: mtSessionGet() });
+  }
+  if (q.op === "mtpull" || q.op === "mtresult") {
+    // 这里用 ContentService 而不是 htmlOk：worker 要的是纯 JSON，
+    // HtmlService 的响应体带 <pre> 外壳解析不了。
+    // 302 中转那个坑只影响 Telegram webhook 的 doPost，GET 是安全的。
+    function mtJson(o) {
+      return ContentService.createTextOutput(JSON.stringify(o))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+    var okKey = String(q.key || "") && String(q.key) === mtprobeKey();
+    if (!okKey) return mtJson({ ok: false, error: "forbidden" });
+    if (q.op === "mtpull") {
+      var task = mtprobePull();
+      return mtJson({ ok: true, task: task });
+    }
+    // mtresult：结果体较长，只支持 POST（见 doPost 中的 op 分支）
+    return mtJson({ ok: false, error: "use POST" });
+  }
+
   var mode = typeof accessMode === "function" ? accessMode() : "unknown";
   var lines = [
     "MaoBot · ProVersion   运行中 ✅",

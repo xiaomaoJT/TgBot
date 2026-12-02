@@ -380,6 +380,13 @@ const ScriptApp = {
   TriggerSource: { CLOCK: "clock" },
 };
 const LockService = { getScriptLock: () => ({ tryLock: () => true, releaseLock: () => {} }) };
-const ContentService = { createTextOutput: (s) => ({ getContent: () => s, s }) };
+const ContentService = {
+  MimeType: { JSON: "application/json", PLAIN_TEXT: "text/plain", HTML: "text/html" },
+  createTextOutput: (s) => ({
+    getContent: () => s,
+    setMimeType: function () { return this; },
+    s,
+  }),
+};
 const HtmlService = { createHtmlOutput: (s) => ({ getContent: () => s, s }) };
 const console = globalThis.console;
