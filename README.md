@@ -1,3 +1,7 @@
+<p align="right">
+  <b>中文</b> · <a href="./README_EN.md">English</a>
+</p>
+
 <p align="center">
   <img src="https://img.shields.io/badge/TgBot%40XiaoMao-ProVersion-blue?style=for-the-badge" alt="version" />
   <img src="https://img.shields.io/badge/%E6%88%90%E6%9C%AC-%E5%AE%8C%E5%85%A8%E5%85%8D%E8%B4%B9-brightgreen?style=for-the-badge" alt="free" />
